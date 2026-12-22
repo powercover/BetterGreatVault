@@ -1,6 +1,6 @@
 local addonName, BGV = ...
 
-BGV.VERSION = "1.1.1"
+BGV.VERSION = "1.2.0"
 BGV.AUTHOR = "powercover"
 
 local Utils = BGV.Utils
