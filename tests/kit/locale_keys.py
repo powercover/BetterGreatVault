@@ -23,6 +23,7 @@ TABLE_LABELS = [
     "Normal", "Heroic", "Mythic Keystone", "Mythic", "Raid Finder",
     "Item", "Tier", "Item Level", "Secondary stats", "Slot",
     "Vault Door", "Classic", "One-Armed Bandit", "Arcane Portal", "Frost Shatter", "Fel Fire", "Old Cartoon",
+    "Titan Lock", "Mosaic", "Steel Iris",
     # where world loot comes from (WorldLoot.lua), translated as Rewards lists it
     "Delves", "Prey", "World Boss",
 ]

@@ -12,7 +12,7 @@ local L = BGV.L
 
 local WIDTH = 480
 local PAD = 26
-local PREVIEWS = { "bis", "week", "remind" }
+local PREVIEWS = { "track", "changes", "next" }
 local SMALL, BIG = 0.4, 0.46 -- the previews' scale; the middle one stands out
 
 local popup
@@ -101,7 +101,7 @@ local function Build()
     -- so shown then it leaves the keyboard alone and Escape closes it with the settings, through
     -- the game's list below.
     popup:EnableKeyboard(false)
-    popup:SetScript("OnShow", function(self)
+    Utils.Script(popup, "OnShow", function(self)
         if InCombat() then
             self:EnableKeyboard(false)
         else
@@ -109,7 +109,7 @@ local function Build()
             self:EnableKeyboard(true)
         end
     end)
-    popup:SetScript("OnKeyDown", function(self, key)
+    Utils.Script(popup, "OnKeyDown", function(self, key)
         if key == "ESCAPE" and not InCombat() then
             self:SetPropagateKeyboardInput(false)
             self:Hide()
@@ -128,12 +128,12 @@ local function Fill()
     local r, g, b = accent[1], accent[2], accent[3]
     popup.kicker:SetText(Utils.Upper(L["New in Better Great Vault"]))
     popup.kicker:SetTextColor(r, g, b)
-    popup.title:SetText(L["Settings that show where they apply"])
-    popup.body:SetText(L["Rest the pointer on an option in the settings, and a small sketch of the addon shows what it changes, lit in your accent color."])
+    popup.title:SetText(L["The vault plays what changed"])
+    popup.body:SetText(L["Open the Great Vault after a run, and what's new plays once: the counts go up, and the slot you earned unlocks in front of you."])
     local points = {
-        L["The vault, the loot table, the minimap and the chat, with the changed part lit"],
-        L["The opening options play your opening animation right in the sketch"],
-        L["Pointing changes nothing: a click does, and the sketch follows it"],
+        L["Your characters' vaults in one list: the loot table's Characters tab"],
+        L["The popup's next step covers raids too, with the item level the vault would give"],
+        string.format(L["Three more opening styles: %s, %s and %s"], L["Titan Lock"], L["Mosaic"], L["Steel Iris"]),
     }
     popup.gotIt:SetText(L["Got it"])
 

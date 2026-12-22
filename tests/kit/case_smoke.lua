@@ -48,6 +48,15 @@ METHODS = {
   SetVertexColor = function(self, r, g, b) calls = calls + 1; self.color = { r, g, b } end,
   SetDesaturated = function(self, v) calls = calls + 1; self.grey = v end,
   SetTexCoord = function(self, l, r, t, b) calls = calls + 1; self.coords = { l, r, t, b } end,
+  SetPoint = function(self, _, _, _, x, y) calls = calls + 1; self.x, self.y = x, y end,
+  SetVertexOffset = function(self, i, x, y)
+    calls = calls + 1
+    self.corners = self.corners or { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } }
+    self.corners[i] = { x, y }
+  end,
+  GetLeft = function() return 100 end,
+  GetBottom = function() return 50 end,
+  GetEffectiveScale = function() return 0.5 end,
   SetScript = function(self, name, fn) self.scripts[name] = fn end,
   SetText = function(self, t) calls = calls + 1; self.text = t end,
   GetText = function(self) return self.text end,
@@ -114,6 +123,7 @@ BGV.Bis = { Tier = function(itemID) return TIERS[itemID] end }
 BGV.Rewards = { PossibleIcons = function() return {}, false end }
 assert(loadfile("Case.lua"))("BetterGreatVault", BGV)
 assert(loadfile("CaseStyles.lua"))("BetterGreatVault", BGV)
+assert(loadfile("CaseExtras.lua"))("BetterGreatVault", BGV)
 local Case = BGV.Case
 driver = UIParent.children[#UIParent.children]
 check(driver and driver.scripts.OnUpdate == nil, "no per-frame work at load")
@@ -355,7 +365,7 @@ for _, style in ipairs(Case.STYLES) do
   if not style.spec then extras[#extras + 1] = style.id end
   check(style.spec == nil or style.class, style.id .. ": a specialization's style names its class")
 end
-check(#Case.STYLES == 43 and table.concat(extras, ",") == "vault,classic,cartoon", "40 specialization styles and the three extras: " .. #Case.STYLES .. " " .. table.concat(extras, ","))
+check(#Case.STYLES == 46 and table.concat(extras, ",") == "vault,classic,cartoon,titan,mosaic,iris", "40 specialization styles and the six extras: " .. #Case.STYLES .. " " .. table.concat(extras, ","))
 SPEC = 71
 SPEC = 64
 hovering = true
@@ -701,6 +711,106 @@ do
   Case.Stop(slot)
 end
 
+-- An S-tier reward lands with a flash, a ring, sparks, a sheen and rays, in every style: they play once,
+-- end by themselves and leave nothing behind but the plate's gold edge; the case settles after them. Any
+-- other reward has none of it; nor has one shown still, away from the vault, or with the tiers off.
+do
+  local function Lights()
+    local shown = 0
+    for _, art in pairs(fx.bestArt or {}) do
+      for _, texture in ipairs(art) do if texture.shown then shown = shown + 1 end end
+    end
+    return shown
+  end
+  local function Gold() -- how gold the plate's edge is: red over blue
+    local c = fx.claimLabel.edges[1].color
+    return c[1] - c[3]
+  end
+  local function Landed()
+    for _ = 1, 600 do
+      if fx.landedAt then return end
+      Run(1 / 60)
+    end
+  end
+  hovering = false
+  local reward, plain = { itemDBID = 80, itemID = 9999, icon = 7777 }, { itemDBID = 81, itemID = 9998, icon = 7788 }
+  TIERS[9999], TIERS[9998] = "S", "A"
+  local costs = {}
+  for _, entry in ipairs(Case.STYLES) do
+    local style = entry.id
+    if style ~= "broken" then
+      BetterGreatVaultDB.vaultStyle = style
+      Case.Stop(slot)
+      Case.OpenClaim(slot, reward, ICONS)
+      Landed()
+      check(fx.landedAt and Lights() >= 2 and LiveParticles() > 10, style .. ": best: lights and sparks as it lands, " .. Lights())
+      Run(1)
+      check(Lights() >= 1 and fx.bestPlays and not fx.settling and not fx.settled, style .. ": best: the rays still turn a second later")
+      check(fx.claimLabel.shown and Gold() > 0.5, style .. ": best: the plate has a gold edge")
+      local icon = fx.landIcon or fx.cells[fx.landItem - fx.cursor + 1].icon
+      check(icon.file == 7777, style .. ": best: they're the reward's")
+      local before = calls
+      Run(0.5)
+      costs[#costs + 1] = style .. " " .. math.floor((calls - before) / 30)
+      Run(2)
+      check(Lights() == 0 and not fx.bestPlays, style .. ": best: gone by themselves, " .. Lights())
+      check(Gold() > 0.2 and Gold() < 0.4, style .. ": best: a faint gold edge stays")
+      Run(3)
+      check(fx.settled and LiveTickers() == 0, style .. ": best: then the case settles")
+      -- closed for Collect and open again: no second landing
+      Case.SuspendClaim(slot)
+      Run(2)
+      Case.ResumeClaim(slot)
+      Run(1.5)
+      check(fx.phase == "open" and Lights() == 0 and Gold() > 0.2, style .. ": best: open again, it doesn't play twice")
+      -- another reward in its place, an ordinary one: it lands as any does
+      Case.OpenClaim(slot, plain, ICONS)
+      Landed()
+      Run(0.6)
+      check(fx.claim == plain and Lights() == 0 and not fx.bestPlays, style .. ": another reward: no lights")
+      check(fx.claimLabel.shown and math.abs(Gold()) < 0.05, style .. ": another reward: a plain edge")
+      Case.Stop(slot)
+      Case.Rest(slot)
+      AtRest(style .. ", after a best reward")
+      -- Collect while the rays turn: gone at once, before the gates move over them
+      Case.OpenClaim(slot, reward, ICONS)
+      Landed()
+      Run(0.8)
+      check(Lights() >= 1, style .. ": best: playing before Collect")
+      Case.SuspendClaim(slot)
+      Run(1 / 60)
+      check(fx.phase == "closing" and Lights() == 0, style .. ": best: gone as it closes for Collect")
+      Case.ResumeClaim(slot)
+      Run(3)
+      check(fx.phase == "open" and Lights() == 0, style .. ": best: and not again after it")
+      -- the vault closes while they play
+      Case.Stop(slot)
+      Case.OpenClaim(slot, reward, ICONS)
+      Landed()
+      Run(0.3)
+      Case.Shut(slot)
+      check(Lights() == 0 and LiveTickers() == 0, style .. ": best: gone with the vault")
+      -- shown still, away from the vault: the edge alone
+      Case.Stop(slot)
+      Case.ShowClaims({ { frame = slot, reward = reward, icons = ICONS } })
+      check(Lights() == 0 and LiveParticles() == 0 and fx.settled and Gold() > 0.2, style .. ": best, away: the gold edge alone")
+      Case.Stop(slot)
+      Case.Rest(slot)
+      AtRest(style .. ", after a best reward away")
+    end
+  end
+  print("work a tick while an S-tier reward's rays turn (calls):", table.concat(costs, ", "))
+  BetterGreatVaultDB.showBisTiers = false
+  BetterGreatVaultDB.vaultStyle = "vault"
+  Case.OpenClaim(slot, reward, ICONS)
+  Landed()
+  Run(0.3)
+  check(Lights() == 0 and math.abs(Gold()) < 0.05, "with the tiers off a reward is a reward")
+  BetterGreatVaultDB.showBisTiers = nil
+  Case.Stop(slot)
+  TIERS[9999], TIERS[9998] = nil, nil
+end
+
 -- A reward's case after it has settled, given another reward: it wakes, spins and lands on it.
 -- A style that fails while it reveals a reward: the case opens again in Classic, the reward shown.
 -- A style whose Enter fails: noted, and no error reaches the caller.
@@ -754,6 +864,147 @@ do
   hovering = false
   Run(2.5)
   AtRest("after a failing Enter")
+end
+
+-- The extras of CaseExtras.lua. Their art turns by moving a texture's corners (SetVertexOffset).
+do
+  local function Corner(texture, i) -- where a corner is, from the texture's own centre
+    local c = texture.corners and texture.corners[i] or { 0, 0 }
+    local right, up = i > 2, i % 2 == 1
+    return (right and 1 or -1) * texture.w / 2 + c[1], (up and 1 or -1) * texture.h / 2 + c[2]
+  end
+  local function Flat(texture) -- lying as it would with no corner moved
+    for i = 1, 4 do
+      local c = texture.corners and texture.corners[i] or { 0, 0 }
+      if math.abs(c[1]) > 1e-6 or math.abs(c[2]) > 1e-6 then return false end
+    end
+    return true
+  end
+  local function Leave(label)
+    hovering = false
+    Run(3)
+    AtRest(label)
+  end
+
+  -- Titan Lock: half the disc on each gate, by the edge they meet at; its rings end up in line
+  BetterGreatVaultDB.vaultStyle = "titan"
+  hovering = true
+  Case.Open(slot)
+  Run(0.1)
+  local art = fx.styleArt.titan
+  local onTop, onBottom = 0, 0
+  for _, ring in ipairs(art.rings) do
+    check(math.abs(ring.angle) > 0.3, "titan: at first its rings stand out of line")
+    for _, texture in ipairs(ring.textures) do
+      if texture._parent == fx.topDoor then onTop = onTop + 1 elseif texture._parent == fx.bottomDoor then onBottom = onBottom + 1 end
+    end
+  end
+  check(onTop == 6 and onBottom == 6 and art.discs[1]._parent == fx.topDoor and art.discs[2]._parent == fx.bottomDoor,
+    "titan: each gate carries its half of the disc: " .. onTop .. ", " .. onBottom)
+  Run(0.6)
+  local inLine = true
+  for _, ring in ipairs(art.rings) do
+    for _, texture in ipairs(ring.textures) do inLine = inLine and math.abs(texture.rotation) < 0.02 end
+  end
+  check(inLine, "titan: in line before the gates part")
+  Run(1)
+  check(fx.topDoor.h < 20 and fx.topDoor.shown, "titan: the gates part to the reel's window: " .. fx.topDoor.h)
+  Leave("titan, looked at closely")
+
+  -- Mosaic: the tiles are the whole face until the wave reaches them, from the one at the pointer
+  C_Texture = { GetAtlasInfo = function() return { file = 4711, leftTexCoord = 0.2, rightTexCoord = 0.4, topTexCoord = 0.5, bottomTexCoord = 0.7 } end }
+  local pointerX, pointerY = 100 + 219 * 0.93, 50 + 126 * 0.9 -- over the last tile of the top row
+  function GetCursorPosition() return pointerX * 0.5, pointerY * 0.5 end
+  BetterGreatVaultDB.vaultStyle = "mosaic"
+  hovering = true
+  Case.Open(slot)
+  art = fx.styleArt.mosaic
+  local whole = true
+  for _, tile in ipairs(art.tiles) do whole = whole and tile.texture.shown and Flat(tile.texture) end
+  check(#art.tiles == 28 and whole and not fx.topDoor.shown, "mosaic: at first its 28 tiles are the face, whole")
+  local first = art.tiles[7]
+  local c = first.texture.coords
+  check(first.texture.file ~= nil and math.abs(c[1] - (0.2 + 0.2 * 6 / 7)) < 1e-9 and math.abs(c[2] - 0.4) < 1e-9 and c[3] == 0.5 and math.abs(c[4] - 0.55) < 1e-9,
+    "mosaic: each tile shows its part of the slot's card")
+  Run(0.1)
+  local turned = 0
+  for index, tile in ipairs(art.tiles) do
+    if not Flat(tile.texture) then
+      turned = turned + 1
+      check((tile.x - first.x) ^ 2 + (tile.y - first.y) ^ 2 < 50 ^ 2, "mosaic: tile " .. index .. " turns before the wave is there")
+    end
+  end
+  check(turned >= 1 and turned < 6 and not Flat(first.texture), "mosaic: the wave starts at the pointer: " .. turned .. " turning")
+  Run(1.2)
+  local left = 0
+  for _, tile in ipairs(art.tiles) do if tile.texture.shown then left = left + 1 end end
+  check(fx.phase == "open" and left == 0, "mosaic: every tile is gone once it's open: " .. left)
+  hovering = false
+  Run(1 / 60 + 0.66)
+  whole = true
+  for _, tile in ipairs(art.tiles) do whole = whole and tile.texture.shown and Flat(tile.texture) end
+  check(fx.phase == "closing" and whole, "mosaic: whole again before the gates take over (" .. fx.phase .. ")")
+  Leave("mosaic, looked at closely")
+  -- a game that doesn't tell the card's place in its file: gilded on both sides, and it still opens
+  C_Texture = nil
+  local other = CreateFrame("Frame", nil, slot)
+  other.GetAtlas = function() return "another-card" end
+  slot.Background = other
+  hovering = true
+  Case.Open(slot)
+  Run(1.5)
+  check(fx.phase == "open" and #BGV.errors == 0, "mosaic: opens without the card's place in its file")
+  slot.Background = nil
+  Leave("mosaic, gilded on both sides")
+
+  -- Steel Iris: whatever the opening, every point of the window outside it is under one blade
+  BetterGreatVaultDB.vaultStyle = "iris"
+  hovering = true
+  Case.Open(slot)
+  art = fx.styleArt.iris
+  local SIZE, PAD = 136, 4
+  -- how many blades a point (from the slot's centre) is under; its nearness to a blade's side
+  local function Under(x, y)
+    local count, near = 0, math.huge
+    for _, blade in ipairs(art.blades) do
+      local ox, oy = Corner(blade, 2)
+      local rx, ry = Corner(blade, 4)
+      local ux, uy = Corner(blade, 1)
+      local along = ((x - ox) * (rx - ox) + (y - oy) * (ry - oy)) / SIZE - PAD
+      local into = ((x - ox) * (ux - ox) + (y - oy) * (uy - oy)) / SIZE - PAD
+      local far = (along - into) * math.sqrt(0.5)
+      if into > 0 and far > 0 and along < SIZE - PAD then count = count + 1 end
+      near = math.min(near, math.abs(into), math.abs(far))
+    end
+    return count, near
+  end
+  local shutSeen, stages = false, 0
+  for _ = 1, 60 do
+    Run(1 / 60)
+    if art.blades[1].shown then
+      stages = stages + 1
+      local r = art.wide * art.k
+      for x = -105, 105, 7 do
+        for y = -46, 46, 7 do
+          local count, near = Under(x, y)
+          local away = math.sqrt(x * x + y * y)
+          -- the opening is an eight-sided hole: clear inside its inner circle, covered outside its outer
+          if near > 0.05 and away > r + 0.05 and count ~= 1 then
+            check(false, string.format("iris: (%d, %d) is under %d blades, the iris open %.2f", x, y, count, art.k))
+          elseif near > 0.05 and away < r * math.cos(math.pi / 8) - 0.05 and count ~= 0 then
+            check(false, string.format("iris: (%d, %d) is covered inside the opening, open %.2f", x, y, art.k))
+          end
+        end
+      end
+      if art.k == 0 then
+        shutSeen = true
+        check(fx.topDoor.h == 16 and fx.bottomDoor.h == 16, "iris: shut, the gates wait behind the blades")
+      end
+    end
+  end
+  check(shutSeen and stages > 40, "iris: seen shut on the way, blades moving for " .. stages .. " frames")
+  check(fx.phase == "open" and not art.blades[1].shown, "iris: its blades are out of the window once it's open")
+  Leave("iris, looked at closely")
 end
 
 -- The styles that open a hole keep the gates shut under the reel, which shows only in its window,
@@ -842,6 +1093,119 @@ do
   Run(2.5)
   AtRest("after a changed shape")
   check(fx.circleFile:find("TempPortraitAlphaMask", 1, true) ~= nil, "at rest the hole is the circle again")
+end
+
+-- A slot's case made before the vault was opened (Case.Ready): hidden and still until its reward opens, and
+-- from then on the same as one made on the spot, in every style.
+do
+  local reward = { itemDBID = 95, itemID = 9999, icon = 7777, name = "Claim Blade", quality = 4, level = 285 }
+  local function NewSlot()
+    local new = CreateFrame("Frame", nil, vault)
+    new.w, new.h, new.level = 219, 126, 200
+    new.bgvHit = CreateFrame("Button", nil, new)
+    new.bgvText = CreateFrame("Frame", nil, new)
+    return new
+  end
+  -- everything a case draws that can be seen, by where it's kept in it
+  local function Looks(root)
+    local out, met = {}, {}
+    local function Seen(region)
+      while region and region ~= vault do
+        if not region.shown or region.alpha == 0 then return false end
+        region = region._parent
+      end
+      return true
+    end
+    local function Walk(value, path, depth)
+      if type(value) ~= "table" or met[value] or depth > 7 then return end
+      met[value] = true
+      if rawget(value, "kind") and value.kind ~= "Frame" and Seen(value) then
+        local c, t, k = rawget(value, "color") or {}, rawget(value, "coords") or {}, rawget(value, "corners") or {}
+        local masks = 0
+        for _ in pairs(value.masks) do masks = masks + 1 end
+        local parts = { value.kind, value.alpha, value._parent.level, rawget(value, "w") or "-", rawget(value, "h") or "-",
+          rawget(value, "x") or "-", rawget(value, "y") or "-", rawget(value, "file") or rawget(value, "atlas") or "-",
+          rawget(value, "rotation") or 0, tostring(rawget(value, "grey")), rawget(value, "text") or "-", masks, unpack(c) }
+        for i = 1, 4 do parts[#parts + 1] = t[i] or "-" end
+        for i = 1, 4 do parts[#parts + 1] = k[i] and k[i][1] .. ";" .. k[i][2] or "-" end
+        for i, part in ipairs(parts) do parts[i] = type(part) == "number" and string.format("%.4f", part) or tostring(part) end
+        out[path] = table.concat(parts, " ")
+      end
+      local keys = {}
+      for key, inner in pairs(value) do
+        if type(inner) == "table" and key ~= "_parent" and key ~= "children" and key ~= "regions" and key ~= "masks" and key ~= "owner"
+          and key ~= "style" and key ~= "claimStyle" then
+          keys[#keys + 1] = tostring(key)
+          keys[keys[#keys]] = inner
+        end
+      end
+      table.sort(keys)
+      for _, key in ipairs(keys) do Walk(keys[key], path .. "." .. key, depth + 1) end
+    end
+    Walk(root, "fx", 0)
+    return out
+  end
+  local function Differs(one, other)
+    for path, look in pairs(one) do
+      if other[path] ~= look then return path .. ": " .. look .. " / " .. tostring(other[path]) end
+    end
+    for path, look in pairs(other) do
+      if one[path] == nil then return path .. ": nothing / " .. look end
+    end
+  end
+  hovering = false
+  local made = {}
+  for _, entry in ipairs(Case.STYLES) do
+    local id = entry.id
+    if not id:find("^broken") then
+      BetterGreatVaultDB.vaultStyle = id
+      local ready, plain = NewSlot(), NewSlot()
+      vaultShown = false
+      Case.Ready(ready)
+      local rfx = ready.bgvFX
+      check(rfx and not rfx.shown and not rfx.top.shown and not rfx.topDoor.shown and not rfx.bottomDoor.shown and not rfx.marker.shown
+        and not rfx.topSeam.shown and not rfx.bottomSeam.shown, id .. ": made ahead: nothing of it shows")
+      check(rfx.phase == "closed" and LiveTickers() == 0 and rfx.claim == nil and rfx.playingOut == nil, id .. ": made ahead: and nothing runs")
+      vaultShown = true
+      local before = calls
+      local costs, looks = {}, {}
+      for index, one in ipairs({ ready, plain }) do
+        math.randomseed(11)
+        clock = 1000 + 100 * #made
+        looks[index] = {}
+        before = calls
+        Case.OpenClaim(one, { itemDBID = 95, itemID = 9999, icon = 7777 }, ICONS)
+        costs[index] = calls - before
+        for _, moment in ipairs({ 0.1, 0.5, 1.5, 6 }) do
+          Run(moment)
+          table.insert(looks[index], Looks(one.bgvFX))
+        end
+        check(one.bgvFX.settled and LiveTickers() == 0, id .. ": made ahead or not: it settles")
+      end
+      -- (Bonestorm scatters its bones at random as they're made, so every random number after differs)
+      for moment = 1, id == "blood" and 0 or 4 do
+        local what = Differs(looks[1][moment], looks[2][moment])
+        check(not what, id .. ": made ahead, the reveal looks the same (moment " .. moment .. "): " .. tostring(what))
+      end
+      made[#made + 1] = string.format("%s %d/%d", id, costs[1], costs[2])
+      Case.Stop(ready)
+      Case.Stop(plain)
+    end
+  end
+  print("a reward's case opening, made ahead / on the spot (calls):", table.concat(made, ", "))
+  -- only for a slot without a case yet, never while the vault is open or with animations off
+  local slotNow = NewSlot()
+  Case.Ready(slotNow)
+  check(slotNow.bgvFX == nil, "made ahead: not with the vault open")
+  vaultShown = false
+  BetterGreatVaultDB.disableAnimations = true
+  Case.Ready(slotNow)
+  check(slotNow.bgvFX == nil, "made ahead: not with animations off")
+  BetterGreatVaultDB.disableAnimations = nil
+  BetterGreatVaultDB.vaultStyle = "random"
+  Case.Ready(slotNow)
+  check(slotNow.bgvFX and slotNow.bgvFX.style == nil and not slotNow.bgvFX.shown, "made ahead: Random picks its style as it opens")
+  vaultShown = true
 end
 
 -- nothing else went wrong out of sight: an error the addon caught and noted (Utils.NoteError) fails

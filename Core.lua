@@ -24,9 +24,11 @@ local function SavedDefaults()
         popupNext = true,
         independentMinimap = false,
         fadeMinimap = false,
+        minimapTurn = true,
         lockMinimap = false,
         minimapAngle = 220,
         disableAnimations = false,
+        playChanges = true,
         vaultStyle = "spec",
         showBisTiers = true,
         remindRewards = true,
@@ -34,8 +36,46 @@ local function SavedDefaults()
         language = "auto",
         useSpecAccent = true,
         accentColor = { r = 0.85, g = 0.65, b = 0.2 },
+        trackCharacter = true,
+        onlyMaxLevel = true,
+        popupAlts = true,
     })
     BetterGreatVaultCharDB = BetterGreatVaultDB
+end
+
+-- The game looks for new files only when it starts. After an update that added some, a reload runs the
+-- new code without them (and shows a missing picture as a green square): until the game restarts, the
+-- addon leaves everything as Blizzard made it, and says why, at login and when it's asked for.
+local function FilesMissing()
+    for _, module in ipairs({ "SettingsPreview", "News", "Characters", "Changes", "CharacterPage" }) do
+        if not BGV[module] then
+            return true
+        end
+    end
+    return false
+end
+
+if FilesMissing() then
+    local Say = Utils.Protect("restart", function()
+        Utils.Print(L["This update needs a full game restart: a reload isn't enough."])
+    end)
+    frame:SetScript("OnEvent", Utils.Protect("event", function(_, event, name)
+        if event == "PLAYER_LOGIN" then
+            Say()
+        elseif name == addonName then
+            SavedDefaults()
+            BGV.Locale.Apply()
+        end
+    end))
+    frame:RegisterEvent("ADDON_LOADED")
+    frame:RegisterEvent("PLAYER_LOGIN")
+    BetterGreatVault_OnBinding = Say
+    BetterGreatVault_OnAddonCompartmentClick = Say
+    BetterGreatVault_OnAddonCompartmentEnter = function() end
+    BetterGreatVault_OnAddonCompartmentLeave = function() end
+    SLASH_BETTERGREATVAULT1 = "/bgv"
+    SlashCmdList.BETTERGREATVAULT = Say
+    return
 end
 
 local function LoadVaultUI()
@@ -97,8 +137,26 @@ local function RefreshLootLists()
     end
 end
 
--- The vault's slots when the loot lists were last read again (GreatVault.Signature).
+-- The vault's slots when the loot lists were last read again (GreatVault.Signature), and the season
+-- they were read in: the game may name a new one only a moment after login.
 local listsSignature
+local listsSeason
+
+local function SeasonNow()
+    return BGV.Rewards and type(BGV.Rewards.CurrentSeason) == "function" and BGV.Rewards.CurrentSeason() or nil
+end
+
+-- Each record of the vault: with rewards waiting, their reveal is got ready (UI.PrepareReveal); a slot
+-- that has just unlocked turns the minimap button's handle.
+BGV.Characters.OnListChanged = function()
+    BGV.LootTable.RefreshCharacters()
+end
+BGV.Characters.OnRecorded = function(unlocked)
+    BGV.UI.PrepareReveal()
+    if unlocked then
+        BGV.Minimap.Turn()
+    end
+end
 
 -- Restarts the vault's reel preload if it stopped to wait for journal data (or `always`).
 local function ResumePump(always)
@@ -145,8 +203,10 @@ local function PrintHelp()
     Utils.Print(string.format(L["Version %s by %s"], BGV.VERSION, BGV.AUTHOR))
     Utils.Print("/bgv status - " .. L["this week's Great Vault"])
     Utils.Print("/bgv db - " .. L["loot database: everything the vault can award, for any class"])
+    Utils.Print("/bgv alts - " .. L["your characters' vaults"])
     Utils.Print("/bgv debug - " .. L["debug mode, and print the Great Vault's slots"])
     Utils.Print("/bgv refresh - " .. L["read the Great Vault again"])
+    Utils.Print("/bgv replay - " .. L["play this week's progress in the vault again"])
     Utils.Print("/bgv perf - " .. L["what the addon costs: CPU, memory and animations"])
     Utils.Print("/bgv news - " .. L["what's new in the addon"])
     Utils.Print("/bgv reset - " .. L["reset settings"])
@@ -266,14 +326,26 @@ function BGV.RefreshVault()
     BGV.Minimap.RefreshBroker()
 end
 
--- Puts every option back to its default. What the addon learned about this season's rewards is
--- kept: it isn't a setting, and the loot database reads item levels from it.
+-- The vault plays the week's progress again: now if it's open, or the next time it opens (Changes.lua).
+function BGV.ReplayWeek()
+    if Utils.AnimationsOff() or BetterGreatVaultDB.playChanges == false then
+        Utils.Print(string.format("%s: %s", Utils.AnimationsOff() and L["Slot animations"] or L["Play what changed"],
+            Utils.GameText("OFF", "Off")))
+    elseif not BGV.Changes.Replay() then
+        Utils.Print(L["The Great Vault will play this week's progress again when you open it."])
+    end
+end
+
+-- Puts every option back to its default. What the addon learned about this season's rewards and what
+-- it recorded of the vault are kept: they aren't settings.
 function BGV.ResetSettings()
-    local learned = type(BetterGreatVaultDB) == "table" and BetterGreatVaultDB.rewardData or nil
+    local saved = type(BetterGreatVaultDB) == "table" and BetterGreatVaultDB or {}
     BetterGreatVaultDB = nil
     BetterGreatVaultCharDB = nil
     SavedDefaults()
-    BetterGreatVaultDB.rewardData = learned
+    BetterGreatVaultDB.rewardData = saved.rewardData
+    BetterGreatVaultDB.vaultWeek = saved.vaultWeek
+    BGV.Characters.ApplyTracking()
     Utils.ApplyFontSize()
     BGV.Minimap.Apply(true)
     BGV.Minimap.ApplyCompartment()
@@ -307,8 +379,12 @@ local function HandleSlash(message)
         if BGV.LootTable and type(BGV.LootTable.ToggleDatabase) == "function" then
             BGV.LootTable.ToggleDatabase()
         end
+    elseif command == "alts" or command == "characters" then
+        BGV.LootTable.ToggleCharacters()
     elseif command == "refresh" then
         BGV.RefreshVault()
+    elseif command == "replay" then
+        BGV.ReplayWeek()
     elseif command == "perf" or command == "performance" then
         BGV.PrintPerformance()
     elseif command == "reset" then
@@ -324,11 +400,12 @@ local function HandleSlash(message)
 end
 
 -- Every game event the addon reacts to; an error in one is noted (Utils.Protect), never shown.
-frame:SetScript("OnEvent", Utils.Protect("event", function(_, event, arg1)
+frame:SetScript("OnEvent", Utils.Protect("event", function(_, event, arg1, arg2)
     if event == "ADDON_LOADED" then
         if arg1 == addonName then
             local started = type(debugprofilestop) == "function" and debugprofilestop() or nil
             SavedDefaults()
+            listsSeason = SeasonNow()
             -- The chosen language first: everything built from here on speaks it.
             BGV.Locale.Apply()
             NameBindings()
@@ -363,11 +440,16 @@ frame:SetScript("OnEvent", Utils.Protect("event", function(_, event, arg1)
         BGV.GreatVault.NoteMapsUpdated()
         BGV.GreatVault.Invalidate()
         -- Blizzard's vault and Mythic+ tab ask for map info every time they show. The season's
-        -- dungeons don't change: the lists are read again only while they weren't all known.
-        if not (BGV.Rewards and type(BGV.Rewards.MythicMapsKnown) == "function" and BGV.Rewards.MythicMapsKnown()) then
+        -- dungeons don't change: the lists are read again only while they weren't all known, or
+        -- when the season turns out to be another.
+        local season = SeasonNow()
+        if season ~= listsSeason
+            or not (BGV.Rewards and type(BGV.Rewards.MythicMapsKnown) == "function" and BGV.Rewards.MythicMapsKnown()) then
+            listsSeason = season
             RefreshLootLists()
         end
         BGV.UI.RefreshOpenFrame()
+        BGV.Characters.Queue()
         return
     end
 
@@ -377,15 +459,16 @@ frame:SetScript("OnEvent", Utils.Protect("event", function(_, event, arg1)
         end
         -- The addon compartment lists the addon on entering the world; then take it out if it's off.
         if C_Timer and type(C_Timer.After) == "function" then
-            C_Timer.After(0, BGV.Minimap.ApplyCompartment)
+            C_Timer.After(0, Utils.Protect("addon compartment", BGV.Minimap.ApplyCompartment))
         end
         -- A data bar addon may have brought LibDataBroker after login.
         BGV.Minimap.RegisterBroker()
         BGV.Minimap.RefreshBroker()
+        BGV.Characters.OnEnterWorld(arg1 == true or arg2 == true)
         if arg1 == true then
             remindUntil = GetTime() + REMIND_FOR
             if C_Timer and type(C_Timer.After) == "function" then
-                C_Timer.After(5, RemindRewards)
+                C_Timer.After(5, Utils.Protect("login reminder", RemindRewards))
             end
         end
         return
@@ -398,6 +481,7 @@ frame:SetScript("OnEvent", Utils.Protect("event", function(_, event, arg1)
         end
         RefreshLootLists()
         BGV.UI.RefreshOpenFrame()
+        BGV.UI.PrepareReveal()
         -- Start loading the new spec's reel lists right away, so hovering a slot doesn't find
         -- an empty reel while they load.
         if WeeklyRewardsFrame then
@@ -424,6 +508,7 @@ frame:SetScript("OnEvent", Utils.Protect("event", function(_, event, arg1)
         if signature == nil or signature ~= listsSignature then
             listsSignature = signature
             RefreshLootLists()
+            BGV.Characters.Queue()
         end
         BGV.GreatVault.Invalidate()
         BGV.Minimap.RefreshBroker()
@@ -436,6 +521,11 @@ frame:SetScript("OnEvent", Utils.Protect("event", function(_, event, arg1)
             WeeklyRewardsFrame.bgvPumpIndex = nil
             WeeklyRewardsFrame.bgvPumpWait = nil
         end
+        return
+    end
+
+    if event == "PLAYER_LOGOUT" then
+        BGV.Characters.OnLogout()
         return
     end
 
@@ -472,6 +562,7 @@ end
 frame:RegisterEvent("CHALLENGE_MODE_COMPLETED")
 frame:RegisterEvent("CHALLENGE_MODE_MAPS_UPDATE")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+frame:RegisterEvent("PLAYER_LOGOUT")
 frame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 frame:RegisterEvent("PLAYER_LOOT_SPEC_UPDATED")
 

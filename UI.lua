@@ -49,17 +49,30 @@ local function ApplyFont(fontString)
     end
 end
 
+-- A slot's two lines: its progress, and what it awards in the vault's gold.
+function UI.NewCaption(parent)
+    local progress = parent:CreateFontString(nil, "OVERLAY")
+    ApplyFont(progress)
+    local reward = parent:CreateFontString(nil, "OVERLAY")
+    ApplyFont(reward)
+    reward:SetTextColor(1, 0.82, 0)
+    return progress, reward
+end
+
 -- The middle of the band above a locked slot's keyhole, below the slot's top: the keyhole starts
 -- about 50 below the top of Blizzard's 126-high slot, and the art's edge takes the first 8.
 local LOCKED_BAND_MIDDLE = 28
 
-local function LayoutLines(activityFrame)
-    local progress = activityFrame.bgvProgress
-    local reward = activityFrame.bgvReward
-    if not progress or not reward then
-        return
-    end
+-- Places a slot's lines on it.
+local CAPTION_SIDE = 10
 
+function UI.LayCaption(progress, reward, activityFrame, locked)
+    -- wide enough before they're measured: a string without a width is one long line
+    local room = (activityFrame:GetWidth() or 0) - 2 * CAPTION_SIDE
+    if room > 0 then
+        progress:SetWidth(room)
+        reward:SetWidth(room)
+    end
     local progressHeight = progress:GetStringHeight() or 0
     local rewardHeight = 0
     if reward:IsShown() then
@@ -73,21 +86,27 @@ local function LayoutLines(activityFrame)
     local total = progressHeight + gap + rewardHeight
 
     progress:ClearAllPoints()
-    local slot = activityFrame.bgvSlot
-    if type(slot) == "table" and not slot.unlocked then
+    if locked then
         -- A locked slot's art has its keyhole in the middle: the text goes in the band above it,
         -- where Blizzard keeps its own (its Threshold sits 16 below the top).
         local top = math.min(-4, total / 2 - LOCKED_BAND_MIDDLE)
-        progress:SetPoint("TOPLEFT", activityFrame, "TOPLEFT", 10, top)
-        progress:SetPoint("TOPRIGHT", activityFrame, "TOPRIGHT", -10, top)
+        progress:SetPoint("TOPLEFT", activityFrame, "TOPLEFT", CAPTION_SIDE, top)
+        progress:SetPoint("TOPRIGHT", activityFrame, "TOPRIGHT", -CAPTION_SIDE, top)
     else
         local top = total / 2
-        progress:SetPoint("TOPLEFT", activityFrame, "LEFT", 10, top)
-        progress:SetPoint("TOPRIGHT", activityFrame, "RIGHT", -10, top)
+        progress:SetPoint("TOPLEFT", activityFrame, "LEFT", CAPTION_SIDE, top)
+        progress:SetPoint("TOPRIGHT", activityFrame, "RIGHT", -CAPTION_SIDE, top)
     end
     reward:ClearAllPoints()
     reward:SetPoint("TOPLEFT", progress, "BOTTOMLEFT", 0, -2)
     reward:SetPoint("TOPRIGHT", progress, "BOTTOMRIGHT", 0, -2)
+end
+
+local function LayoutLines(activityFrame)
+    if activityFrame.bgvProgress and activityFrame.bgvReward then
+        local slot = activityFrame.bgvSlot
+        UI.LayCaption(activityFrame.bgvProgress, activityFrame.bgvReward, activityFrame, type(slot) == "table" and not slot.unlocked)
+    end
 end
 
 local PUMP_STALL_DELAY = 0.25
@@ -265,6 +284,10 @@ local function ShowClosedGates(activityFrame)
 end
 
 local function UpdateFX(activityFrame, slot, fromEnter)
+    if BGV.Changes.Owns(activityFrame) and not AnimationsDisabled() then
+        -- unlocking in front of the player: it opens once that's over, if it's still pointed at
+        return
+    end
     if AnimationsDisabled() then
         if slot and slot.unlocked then
             ShowClosedGates(activityFrame)
@@ -304,7 +327,7 @@ end
 
 -- A reward's own tooltip, as Blizzard's reward button shows it: compared with your gear while the
 -- game says to (Shift held, or Always compare items).
-local CompareReward = Utils.Protect("reward tooltip", function()
+local function CompareReward()
     if TooltipUtil and type(TooltipUtil.ShouldDoItemComparison) == "function" and TooltipUtil.ShouldDoItemComparison(GameTooltip) then
         if type(GameTooltip_ShowCompareItem) == "function" then
             GameTooltip_ShowCompareItem(GameTooltip)
@@ -312,7 +335,7 @@ local CompareReward = Utils.Protect("reward tooltip", function()
     elseif type(GameTooltip_HideShoppingTooltips) == "function" then
         GameTooltip_HideShoppingTooltips(GameTooltip)
     end
-end)
+end
 
 local function ShowRewardTooltip(hit, activityFrame)
     local claim = activityFrame.bgvClaim
@@ -331,7 +354,7 @@ local function ShowRewardTooltip(hit, activityFrame)
         GameTooltip:SetHyperlink(link)
     end
     GameTooltip:Show()
-    hit:SetScript("OnUpdate", CompareReward)
+    Utils.Script(hit, "OnUpdate", CompareReward)
 end
 
 local function EnsureHit(activityFrame)
@@ -410,16 +433,7 @@ end
 
 local function EnsureLines(activityFrame)
     if not activityFrame.bgvProgress then
-        local progress = activityFrame:CreateFontString(nil, "OVERLAY")
-        ApplyFont(progress)
-
-        local reward = activityFrame:CreateFontString(nil, "OVERLAY")
-        ApplyFont(reward)
-        -- the reward line in the vault's gold
-        reward:SetTextColor(1, 0.82, 0)
-
-        activityFrame.bgvProgress = progress
-        activityFrame.bgvReward = reward
+        activityFrame.bgvProgress, activityFrame.bgvReward = UI.NewCaption(activityFrame)
     end
 
     if not activityFrame.bgvText then
@@ -433,6 +447,9 @@ local function EnsureLines(activityFrame)
 
     LayoutLines(activityFrame)
     EnsureHit(activityFrame)
+    -- hidden while the slot held a reward to choose, or was Blizzard's
+    activityFrame.bgvText:Show()
+    activityFrame.bgvHit:Show()
     if activityFrame.SetClipsChildren then
         activityFrame:SetClipsChildren(false)
     end
@@ -507,17 +524,65 @@ end
 -- EllesmereUI's Great Vault skin gives each slot a square card (frames of the slot marked with
 -- _euiTileBg and _euiDarkOverlay, its border inside) and a progress bar along the bottom (marked
 -- with _euiFill and _euiTrack), green on a complete slot. On the addon's unlocked slots both
--- showed around the gates (at their rounded corners and bottom edge), so there they're made
+-- showed around the gates (at their cut corners and bottom edge), so there they're made
 -- transparent, and they're back wherever the vault is Blizzard's again. The skin shows its card
--- on every refresh but never sets the alpha of either, so this holds.
-local function IsSkinPiece(frame)
-    return (frame._euiFill and frame._euiTrack) or frame._euiTileBg or frame._euiDarkOverlay
+-- on every refresh but never sets the alpha of either, so this holds. What tells the selected reward
+-- goes the same way, but for a reward whose gates are away: GW2 UI's box round a slot (its backdrop),
+-- by its edge, and EllesmereUI's tint (a texture of the slot's own, marked _euiOwned). Returns how
+-- much of such a piece shows on a slot, `held` for the addon's own; nil for anything else.
+local function PieceAlpha(activityFrame, piece, held)
+    if (piece._euiFill and piece._euiTrack) or piece._euiTileBg or piece._euiDarkOverlay then
+        return held and 0 or 1
+    elseif (activityFrame.gwSkinned and piece == activityFrame.backdrop)
+        or (piece._euiOwned and piece.GetDrawLayer and piece:GetDrawLayer() == "ARTWORK") then
+        return held and not (activityFrame.bgvClaim and Case.IsOpen(activityFrame)) and 0 or 1
+    end
 end
 
--- The slots the addon shows itself: a completed slot's gates and case, or a reward's case.
+-- True when EllesmereUI's card is among them.
+local function SyncPieces(activityFrame, held, ...)
+    local ellesmere = false
+    for index = 1, select("#", ...) do
+        local piece = select(index, ...)
+        local alpha = PieceAlpha(activityFrame, piece, held)
+        if alpha then
+            ellesmere = ellesmere or piece._euiTileBg ~= nil
+            if piece:GetAlpha() ~= alpha then
+                piece:SetAlpha(alpha)
+            end
+        end
+    end
+    return ellesmere
+end
+
+-- Blizzard's own cards, their corners cut off. A skin hides them by their alpha, or takes the picture away.
+local BLIZZARD_CARDS = {
+    ["evergreen-weeklyrewards-reward-locked"] = true,
+    ["evergreen-weeklyrewards-reward-unlocked"] = true,
+}
+
+-- The card a skin has put on a slot in place of Blizzard's, a plain square: EllesmereUI's, GW2 UI's box, or of
+-- a skin the addon doesn't know, the slot itself. Nil where the card is Blizzard's.
+function UI.SkinCard(activityFrame)
+    local card = activityFrame.Background
+    if type(card) == "table" and type(card.GetAtlas) == "function" and (card:GetAlpha() or 0) >= 0.5
+        and BLIZZARD_CARDS[card:GetAtlas() or ""] then
+        return nil
+    end
+    for _, child in ipairs({ activityFrame:GetChildren() }) do
+        if child._euiTileBg then
+            return child
+        end
+    end
+    local box = activityFrame.gwSkinned and activityFrame.backdrop
+    return type(box) == "table" and box or activityFrame
+end
+
+-- The slots the addon shows itself: a completed slot's gates and case, or a reward's case, shut while the
+-- reward is still loading.
 local function Held(activityFrame)
     local slot = activityFrame.bgvSlot
-    return (slot ~= nil and slot.unlocked == true) or activityFrame.bgvClaim ~= nil
+    return activityFrame.bgvClaim ~= nil or (slot ~= nil and slot.unlocked == true) or Case.IsCovered(activityFrame)
 end
 
 -- Blizzard's selection frames: once a reward is selected, the selected card's frame
@@ -541,11 +606,9 @@ local function SyncSkin(activityFrame)
         return
     end
     local held = Held(activityFrame)
-    local alpha = held and 0 or 1
-    for _, child in ipairs({ activityFrame:GetChildren() }) do
-        if IsSkinPiece(child) and child:GetAlpha() ~= alpha then
-            child:SetAlpha(alpha)
-        end
+    if SyncPieces(activityFrame, held, activityFrame:GetChildren()) then
+        -- EllesmereUI's slot: its tint too
+        SyncPieces(activityFrame, held, activityFrame:GetRegions())
     end
     -- Blizzard's own card (Background) goes too: the gates show its face, and once they open only
     -- the case shows. Blizzard sets its atlas on each refresh but never shows or hides it, and a
@@ -570,6 +633,9 @@ local function SyncSkin(activityFrame)
         HideSelectionArt(activityFrame)
     end
 end
+
+-- a reward's gates gone, or coming back over it
+Case.OnGates = Utils.Protect("vault skin", SyncSkin)
 
 -- EllesmereUI's square Collect buttons: the skin strips Blizzard's golden "selected" frame (drawn
 -- for Blizzard's rounded button) and only tints a selected one, so a selected one gets a square
@@ -654,21 +720,30 @@ local function SyncCollectGlow(button, state)
     end
 end
 
--- The skin makes its card and bar a frame after the vault first shows, so the slots are synced
--- again once that has run.
+-- A skin makes its card and bar a frame after the vault first shows, from a timer it sets as the
+-- window refreshes. This one is set once the window has shown, after that, so its turn comes right
+-- behind the skin's, in the same frame; and once more in the next, should a skin take longer.
+local function SyncSkins(weeklyRewardsFrame)
+    for _, activityFrame in ipairs(type(weeklyRewardsFrame.Activities) == "table" and weeklyRewardsFrame.Activities or {}) do
+        SyncSkin(activityFrame)
+        if activityFrame.bgvSlot and ProgressWeek() then
+            BGV.Changes.Layout(activityFrame, activityFrame.bgvSlot)
+        end
+    end
+end
+
 local function SyncSkinSoon(weeklyRewardsFrame)
     if not weeklyRewardsFrame or weeklyRewardsFrame.bgvSkinQueued or not (C_Timer and type(C_Timer.After) == "function") then
         return
     end
     weeklyRewardsFrame.bgvSkinQueued = true
-    C_Timer.After(0, function()
-        C_Timer.After(0, function()
+    C_Timer.After(0, Utils.Protect("vault skin", function()
+        C_Timer.After(0, Utils.Protect("vault skin", function()
             weeklyRewardsFrame.bgvSkinQueued = nil
-            for _, activityFrame in ipairs(type(weeklyRewardsFrame.Activities) == "table" and weeklyRewardsFrame.Activities or {}) do
-                SyncSkin(activityFrame)
-            end
-        end)
-    end)
+            SyncSkins(weeklyRewardsFrame)
+        end))
+        SyncSkins(weeklyRewardsFrame)
+    end))
 end
 
 -- Opened away from the vault with rewards waiting, Blizzard dims the whole window (its Blackout,
@@ -815,6 +890,7 @@ local function RestoreVanilla(activityFrame)
     if not activityFrame then
         return
     end
+    BGV.Changes.Clear(activityFrame)
     activityFrame.bgvSlot = nil
     activityFrame.bgvClaim = nil
     HideRewardButton(activityFrame, false)
@@ -1026,6 +1102,28 @@ local function RetryClaim(vault)
     end))
 end
 
+-- The week's progress view goes from a slot that shows its reward.
+local function DropProgress(activityFrame)
+    BGV.Changes.Clear(activityFrame)
+    activityFrame.bgvSlot = nil
+    if activityFrame.bgvText then
+        activityFrame.bgvText:Hide()
+    end
+    HideClosedGates(activityFrame)
+end
+
+-- A reward's slot while the rewards are still loading: shut, so nothing shows before they all open together,
+-- with nothing of a skin's around its gates, nor last week's text on them. The slot's hit area takes the
+-- pointer, with nothing to say yet: under it is Blizzard's button, whose tooltip would give the reward away.
+local function CoverReward(activityFrame)
+    DropProgress(activityFrame)
+    HideRewardButton(activityFrame, true)
+    EnsureHit(activityFrame)
+    activityFrame.bgvHit:Show()
+    Case.Cover(activityFrame)
+    SyncSkin(activityFrame)
+end
+
 function ApplyClaim(vault)
     RestoreScene()
     HideSpecButton(vault)
@@ -1039,18 +1137,15 @@ function ApplyClaim(vault)
         if reward then
             held[#held + 1] = { frame = activityFrame, reward = reward }
         elseif activityFrame.ItemFrame and activityFrame.hasRewards and activityFrame:IsShown() and not waited then
-            -- its item still loading: shut, so nothing shows before they all open together
             loading = true
-            HideRewardButton(activityFrame, true)
-            Case.Cover(activityFrame)
+            CoverReward(activityFrame)
         else
             RestoreVanilla(activityFrame)
         end
     end
     if loading then
         for _, entry in ipairs(held) do
-            HideRewardButton(entry.frame, true)
-            Case.Cover(entry.frame)
+            CoverReward(entry.frame)
         end
         RetryClaim(vault)
         return
@@ -1060,12 +1155,7 @@ function ApplyClaim(vault)
     local budget, started, opened = ReadBudget(), Clock(), 0
     for _, entry in ipairs(held) do
         local activityFrame = entry.frame
-        -- the week's progress view goes: the slot shows its reward now
-        activityFrame.bgvSlot = nil
-        if activityFrame.bgvText then
-            activityFrame.bgvText:Hide()
-        end
-        HideClosedGates(activityFrame)
+        DropProgress(activityFrame)
         if still then
             if activityFrame.bgvHit then
                 activityFrame.bgvHit:Hide()
@@ -1086,6 +1176,9 @@ function ApplyClaim(vault)
                 entry.reelCount, entry.reelPending = #icons, pending
                 reelsLoading = reelsLoading or pending
                 Case.OpenClaim(activityFrame, entry.reward, Shuffled(icons))
+                if Case.PointerOnSlot(activityFrame) then
+                    ShowRewardTooltip(activityFrame.bgvHit, activityFrame) -- pointed at while it loaded
+                end
             end
         end
         -- Blizzard's own art and text under the case go, as on the progress week's slots
@@ -1102,6 +1195,110 @@ function ApplyClaim(vault)
     if reelsLoading then
         RefreshClaimReels(vault, held, GetTime())
     end
+end
+
+-- --- reward day, got ready before the vault is opened ---------------------------------------------------
+
+-- While rewards wait, what their reveal needs is made beforehand, a little at a time: the loot its reels
+-- spin through (Rewards.ReadAhead, one dungeon or raid a step), then each rewarded slot's case (Case.Ready,
+-- one a step). Never in combat or an instance, nor with the vault or the Adventure Guide open. What
+-- interrupts it leaves the rest for later: leaving combat, or the next record of the vault (Characters.lua),
+-- which every loading screen brings. Once done, nothing runs until something it depends on changes.
+local PREPARE_STEP, GUIDE_WAIT = 0.3, 5
+local PREPARE_STEPS = 150
+local prepare = { steps = 0 }
+local afterCombat = CreateFrame("Frame")
+local PrepareStep
+
+local function QueueStep(seconds)
+    if not prepare.queued and C_Timer and type(C_Timer.After) == "function" then
+        prepare.queued = true
+        C_Timer.After(seconds, Utils.Protect("reward day", PrepareStep))
+    end
+end
+
+-- The slots that will hold a reward: last week's, as they were recorded. Without a record, the rows whose
+-- loot doesn't depend on what was done.
+local function PrepareSlots()
+    local slots = {}
+    for _, slot in ipairs(BGV.Characters.Earned() or {}) do
+        slots[#slots + 1] = { type = Utils.ThresholdType(slot.row), index = slot.index, level = slot.level, activityTierID = slot.tier }
+    end
+    if #slots == 0 then
+        slots[1] = { type = Utils.ThresholdType("Activities") }
+        slots[2] = { type = Utils.ThresholdType("World") }
+    end
+    return slots
+end
+
+function PrepareStep()
+    prepare.queued = false
+    local slots = prepare.slots
+    if not slots then
+        return
+    end
+    if AnimationsDisabled() or Case.VaultIsOpen() or Utils.Call(IsInInstance) == true or prepare.steps >= PREPARE_STEPS then
+        prepare.slots = nil
+        return
+    end
+    if Utils.Call(InCombatLockdown) == true then
+        afterCombat:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    prepare.steps = prepare.steps + 1
+    local guide = EncounterJournal
+    if type(guide) == "table" and type(guide.IsShown) == "function" and guide:IsShown() then
+        QueueStep(GUIDE_WAIT)
+        return
+    end
+    if BGV.Rewards.ReadAhead(slots) then
+        QueueStep(PREPARE_STEP)
+        return
+    end
+    -- the lists are in: the cases
+    local vault = WeeklyRewardsFrame
+    for _, slot in ipairs(vault and type(vault.GetActivityFrame) == "function" and slots or {}) do
+        local activityFrame = slot.index and vault:GetActivityFrame(slot.type, slot.index)
+        if activityFrame and not activityFrame.bgvFX then
+            Case.Ready(activityFrame)
+            QueueStep(PREPARE_STEP)
+            return
+        end
+    end
+    prepare.done, prepare.slots = prepare.key, nil
+end
+
+Utils.Script(afterCombat, "OnEvent", function(self)
+    self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    QueueStep(PREPARE_STEP)
+end)
+
+-- Asked whenever the vault was recorded (Core) or the loot spec changed.
+function UI.PrepareReveal()
+    local week = BGV.Characters.Week()
+    if not (week and week.waiting) then
+        if prepare.key then
+            BGV.Rewards.DropAhead()
+            prepare = { steps = 0 }
+        end
+        return
+    end
+    -- what the lists depend on: the same again has nothing left to do
+    local slots = PrepareSlots()
+    -- (in brackets: either can come back with nothing at all, which tostring refuses)
+    local parts = { tostring((Utils.LootSpecID())), tostring((BGV.Rewards.CurrentSeason())) }
+    for _, slot in ipairs(slots) do
+        parts[#parts + 1] = string.format("%s:%s:%s", tostring(slot.type), tostring(slot.level), tostring(slot.activityTierID))
+    end
+    local key = table.concat(parts, " ")
+    if prepare.done == key or AnimationsDisabled() then
+        return
+    end
+    if prepare.key ~= key then
+        prepare.key, prepare.steps = key, 0
+    end
+    prepare.slots = slots
+    QueueStep(PREPARE_STEP)
 end
 
 -- Out of the progress week: the rewards opened onto (at the vault or away from it), or Blizzard's
@@ -1158,6 +1355,17 @@ local function ShowReward(activityFrame, slot, info)
     end
     LayoutLines(activityFrame)
     UpdateFX(activityFrame, slot)
+    BGV.Changes.Layout(activityFrame, slot)
+end
+
+-- A slot whose unlock has played (Changes.lua) is at rest: its gates, its text, and open if it's pointed at.
+function UI.Settle(activityFrame)
+    local slot = activityFrame.bgvSlot
+    if slot then
+        activityFrame.bgvText:Show()
+        UpdateFX(activityFrame, slot)
+        SyncSkin(activityFrame)
+    end
 end
 
 function UI.Apply(activityFrame, slot)
@@ -1190,6 +1398,7 @@ function UI.Apply(activityFrame, slot)
     end
     LayoutLines(activityFrame)
     UpdateFX(activityFrame, slot)
+    BGV.Changes.Layout(activityFrame, slot)
     SyncSkin(activityFrame)
 
     if Utils.IsUsableNumber(slot.itemLevel) or type(slot.itemQuality) == "string" or slot.rewardIcon then
@@ -1238,6 +1447,11 @@ function UI.Update(weeklyRewardsFrame)
     end
 end
 
+-- What is new since the window last showed the slots plays on them (Changes.lua).
+local PlayChanges = Utils.Protect("vault changes", function(weeklyRewardsFrame)
+    BGV.Changes.Play(weeklyRewardsFrame)
+end)
+
 function UI.SafeUpdate(weeklyRewardsFrame)
     if not weeklyRewardsFrame or not weeklyRewardsFrame.IsShown or not weeklyRewardsFrame:IsShown() then
         return
@@ -1247,6 +1461,7 @@ function UI.SafeUpdate(weeklyRewardsFrame)
     if not ok then
         Utils.NoteError("vault overlay", err)
     end
+    PlayChanges(weeklyRewardsFrame)
 end
 
 function UI.ScheduleContent(weeklyRewardsFrame)
@@ -1349,6 +1564,7 @@ local function CloseOpenGates(weeklyRewardsFrame)
     if BGV.Faces then
         BGV.Faces.Stop()
     end
+    BGV.Changes.Shut()
     if not ProgressWeek() then
         RestoreVault(weeklyRewardsFrame)
         return
@@ -1393,10 +1609,6 @@ function UI.Hook()
     -- by the hooks on those regions (BuryShownRegion, BuryDefaultRegion, KillAnim).
     if type(WeeklyRewardsFrame.Refresh) == "function" then
         Hook(WeeklyRewardsFrame, "Refresh", function(self)
-            -- the skin makes its card a frame after the vault shows, in either week
-            if self:IsShown() then
-                SyncSkinSoon(self)
-            end
             if not ProgressWeek() then
                 LeaveWeek(self)
                 return
@@ -1406,6 +1618,7 @@ function UI.Hook()
             end
             if self.bgvShellReady then
                 KeepShell(self)
+                PlayChanges(self)
                 -- reel lists still loading when it last closed carry on
                 UI.ScheduleContent(self)
                 return
@@ -1417,6 +1630,7 @@ function UI.Hook()
 
     if WeeklyRewardsFrame and not WeeklyRewardsFrame.bgvHideHook then
         WeeklyRewardsFrame.bgvHideHook = true
+        HookScript(WeeklyRewardsFrame, "OnShow", SyncSkinSoon)
         HookScript(WeeklyRewardsFrame, "OnHide", function(self)
             CloseOpenGates(self)
         end)

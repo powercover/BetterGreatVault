@@ -595,6 +595,12 @@ local function Drift(fx, texture, dt, du, dv, x, y, w, h, alpha)
     end
 end
 
+-- What CaseExtras.lua builds its styles from, besides Case.kit.
+K.styles = {
+    Tex = Tex, Off = Off, Put = Put, Part = Part, Sparks = Sparks, Flash = Flash, Mood = Mood, SlideStyle = SlideStyle,
+    StillStyle = StillStyle,
+}
+
 -- =============================================================================================================
 -- The face cut into pieces
 -- =============================================================================================================

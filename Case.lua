@@ -755,7 +755,7 @@ end
 -- --- the reel -------------------------------------------------------------------------------------
 
 local function TierColor(entry)
-    if not (BGV.Bis and Utils.ShowBisTiers()) then
+    if not (BGV.Bis and Utils.BisTiersActive()) then
         return nil
     end
     local itemID = type(entry) == "table" and entry.itemID or nil
@@ -780,7 +780,7 @@ local function PaintReel(fx)
         end
         return
     end
-    local showTiers = BGV.Bis and Utils.ShowBisTiers()
+    local showTiers = BGV.Bis and Utils.BisTiersActive()
     local specID = showTiers and Utils.LootSpecID() or nil
     for index, cell in ipairs(fx.cells) do
         local item = fx.cursor + index - 1
@@ -1205,6 +1205,156 @@ local function ClearParticles(fx)
     parts.live = 0
 end
 
+-- --- an S-tier reward lands --------------------------------------------------------------------------------------
+
+-- The vault's S-tier rewards (Bis.lua) land with more than the others: a flash over the reel, a ring and
+-- sparks flying out, a sheen across the icon and, for three seconds, rays turning behind it; their plate
+-- keeps a gold edge. It plays once, as the reward lands, and only in an open case: one that closes over its
+-- reward (Collect) and opens again, or is shown still (Case.ShowClaims), has the gold edge alone.
+--   fx.best       whether the reward is one, known once it has landed
+--   fx.bestPlays  while the effect runs
+--   fx.landIcon   the icon it landed in, and fx.landHost what holds it: the reel's window, or for the
+--                 One-Armed Bandit, which has reels of its own, its cabinet
+local best = { LENGTH = 3, SPARKS = 24, EDGE = { 0.24, 0.24, 0.27 }, GOLD = { 1, 0.8, 0.43 }, REST = 0.5 }
+
+function best.Art(fx, host)
+    fx.bestArt = fx.bestArt or {}
+    local art = fx.bestArt[host]
+    if art then
+        return art
+    end
+    art = {}
+    local function Light(parent, file, layer, sublevel, r, g, b)
+        local texture = parent:CreateTexture(nil, layer, nil, sublevel)
+        texture:SetTexture(file)
+        texture:SetBlendMode("ADD")
+        texture:SetVertexColor(r, g, b)
+        texture:Hide()
+        art[#art + 1] = texture
+        return texture
+    end
+    -- under the reel's items, or behind the cabinet's reels
+    art.rays = Light(host, MEDIA .. "CaseRays", host == fx.window and "BACKGROUND" or "BORDER", 2, 1, 0.82, 0.42)
+    art.over = CreateFrame("Frame", nil, host)
+    art.over:SetAllPoints(fx.window)
+    art.over:EnableMouse(false)
+    art.flash = Light(art.over, WHITE, "ARTWORK", 0, 1, 0.89, 0.63)
+    art.flash:SetAllPoints()
+    art.sheen = Light(art.over, MEDIA .. "CaseSheen", "OVERLAY", 0, 1, 0.98, 0.92)
+    art.ring = Light(EnsureParticles(fx).layer, MEDIA .. "CaseRing", "ARTWORK", 0, 1, 0.85, 0.5)
+    fx.bestArt[host] = art
+    return art
+end
+
+function best.Begin(fx)
+    local cell = fx.landItem and fx.cells[fx.landItem - fx.cursor + 1]
+    local icon, back = fx.landIcon, nil
+    if not icon and cell then
+        icon, back = cell.icon, cell.back
+    end
+    if not icon then
+        return
+    end
+    local host = fx.landHost or fx.window
+    local art = best.Art(fx, host)
+    art.over:SetFrameLevel(host:GetFrameLevel() + 2)
+    for _, texture in ipairs({ art.rays, art.sheen, art.ring }) do
+        texture:ClearAllPoints()
+        texture:SetPoint("CENTER", icon, "CENTER", 0, 0)
+    end
+    art.icon, art.back, art.backAlpha = icon, back, back and back:GetAlpha()
+    fx.bestPlays = art
+    local x = fx.landHost and (REEL_LEFT - REEL_RIGHT) / 2 or 0
+    for index = 1, best.SPARKS do
+        local angle = (index + Random(0, 0.7)) / best.SPARKS * 2 * math.pi
+        local speed = Random(90, 230)
+        local p = Spawn(fx, "sparkle", x, 4, math.cos(angle) * speed, math.sin(angle) * speed, Random(0.6, 1.25), Random(7, 14))
+        if p then
+            p.drag, p.g, p.grow, p.spin = 0.95, -70, -0.5, Random(-3, 3)
+            p.texture:SetVertexColor(1, Random(0.78, 0.95), Random(0.4, 0.7))
+        end
+    end
+end
+
+function best.End(fx)
+    local art = fx.bestPlays
+    if not art then
+        return
+    end
+    fx.bestPlays = nil
+    for _, texture in ipairs(art) do
+        texture:Hide()
+    end
+    if art.back then
+        art.back:SetAlpha(art.backAlpha)
+    end
+end
+
+-- `texture` as strong as `alpha`; gone at none.
+function best.Set(texture, alpha)
+    if alpha > 0.004 then
+        texture:SetAlpha(alpha)
+        texture:Show()
+    else
+        texture:Hide()
+    end
+end
+
+-- The plate's edge: plain, or gold for an S-tier reward, bright as it lands.
+function best.Edge(fx, label, landed)
+    local gold = 0
+    if fx.best then
+        gold = fx.bestPlays and 1 - (1 - best.REST) * EaseInOut((landed - 0.9) / 1.3) or best.REST
+    end
+    if label.gold ~= gold then
+        label.gold = gold
+        local from, to = best.EDGE, best.GOLD
+        for _, edge in ipairs(label.edges) do
+            edge:SetVertexColor(from[1] + (to[1] - from[1]) * gold, from[2] + (to[2] - from[2]) * gold, from[3] + (to[3] - from[3]) * gold)
+        end
+    end
+end
+
+-- Each frame of a case whose reward landed `landed` seconds ago.
+function best.Tick(fx, landed)
+    if fx.best == nil then
+        fx.best = TierColor(fx.claim) == TIER_BACK.S
+        if fx.best and not fx.playingOut then
+            best.Begin(fx)
+        end
+    end
+    local art = fx.bestPlays
+    if not art then
+        return
+    end
+    if fx.phase ~= "open" or landed >= best.LENGTH then
+        best.End(fx)
+        return
+    end
+    local rays = EaseOutCubic(landed / 0.25) * (1 - EaseInOut((landed - 1.9) / 1.1))
+    local size = 60 + 190 * EaseOutCubic(landed / 0.6)
+    art.rays:SetSize(size, size)
+    art.rays:SetRotation(landed * 0.3)
+    best.Set(art.rays, rays * 0.9)
+    if art.back then
+        -- the item's gold lets the rays through
+        art.back:SetAlpha(art.backAlpha * (1 - 0.45 * rays))
+    end
+    best.Set(art.flash, 0.38 * (1 - EaseOutCubic(landed / 0.45)))
+    size = 40 + 170 * EaseOutCubic(landed / 0.55)
+    art.ring:SetSize(size, size)
+    best.Set(art.ring, 0.9 * (1 - EaseOutCubic((landed - 0.1) / 0.5)))
+    if landed > 0.5 and landed < 1.15 then
+        -- the band lies still in its texture, and the texture slides over the icon
+        local at = 1 - 2 * EaseInOut((landed - 0.5) / 0.65)
+        art.sheen:SetTexCoord(at, at + 1, 0, 1)
+        art.sheen:SetSize(art.icon:GetWidth(), art.icon:GetHeight())
+        best.Set(art.sheen, 0.8)
+    else
+        art.sheen:Hide()
+    end
+end
+
 -- --- the portal and iris: a circle the reel shows through ----------------------------------------------------
 
 local function EnsureCircle(fx)
@@ -1339,6 +1489,7 @@ end
 -- What every style leaves behind when the slot closes: the gates shut over the full face, and
 -- the reel and marker as they were.
 local function RestCommon(fx)
+    best.End(fx)
     MaskOff(fx)
     if fx.faceTinted then
         FaceTint(fx, 1, 1, 1, false)
@@ -1793,6 +1944,12 @@ STYLE.bandit = {
         if fx.claim and held == 3 and not fx.landedAt then
             -- three of the reward: the jackpot, and they stay
             fx.landedAt = Now()
+            fx.landHost = art.frame
+            for _, cell in ipairs(art.columns[2].cells) do
+                if cell.item == fx.claim then
+                    fx.landIcon = cell.icon
+                end
+            end
             Jackpot(fx)
         end
         if fx.phase == "open" and held == 3 and not fx.claim and fx.cycle >= 0.65 + 0.6 + 0.95 + 1.3 then
@@ -2443,7 +2600,7 @@ Case.kit = {
     MoveReel = MoveReel, EnsureGhosts = EnsureGhosts, DressCells = DressCells,
     CellBacksAlpha = CellBacksAlpha, Spawn = Spawn, MaskOn = MaskOn, MaskCircle = MaskCircle,
     MaskShape = MaskShape, CutGates = CutGates, RestCommon = RestCommon, Shatter = Shatter,
-    FlyShards = FlyShards, FaceTint = FaceTint, Now = Now,
+    FlyShards = FlyShards, FaceTint = FaceTint, Now = Now, UpdateParticles = UpdateParticles,
 }
 
 -- --- the vault's rewards to choose from ---------------------------------------------------------------------
@@ -2464,7 +2621,7 @@ local function EnsureClaimLabel(fx)
     label:SetSize(80, CLAIM_BAR)
     label.plate = Utils.Pixel(label, "BACKGROUND", 0.055, 0.055, 0.065, 0.92)
     label.plate:SetAllPoints()
-    Utils.Border(label, 0.24, 0.24, 0.27, 1)
+    label.edges = Utils.Border(label, best.EDGE[1], best.EDGE[2], best.EDGE[3], 1)
     label.name = Utils.FontString(label, "OVERLAY", "Normal")
     label.name:SetPoint("TOP", label, "TOP", 0, -CLAIM_PAD_Y)
     label.name:SetWordWrap(false)
@@ -2518,6 +2675,9 @@ local function ClaimTick(fx)
         DressCells(fx, 0, false, false, 0, 0)
     end
     local landed = fx.landedAt and Now() - fx.landedAt or -1
+    if landed >= 0 then
+        best.Tick(fx, landed)
+    end
     local markerAlpha = landed < 0 and 1 or 1 - Clamp01(landed / 0.25)
     if fx.markerAlpha ~= markerAlpha then
         fx.markerAlpha = markerAlpha
@@ -2561,6 +2721,7 @@ local function ClaimTick(fx)
         label.shownAlpha = shown
         label:SetAlpha(shown)
     end
+    best.Edge(fx, label, landed)
     if label:IsShown() ~= (claim.name ~= nil) then
         label:SetShown(claim.name ~= nil)
     end
@@ -2573,6 +2734,8 @@ local function ClearClaim(fx)
     end
     fx.claim, fx.claimHeld, fx.settling, fx.settled = nil, nil, nil, nil
     fx.claimStyle, fx.claimStyleID = nil, nil
+    best.End(fx)
+    fx.best, fx.landIcon, fx.landHost = nil, nil, nil
     fx.land, fx.landedAt, fx.landItem, fx.landEntry = nil, nil, nil, nil
     fx.reelReady = nil
     fx.marker:SetAlpha(1)
@@ -2762,6 +2925,14 @@ function Failed(fx, err)
     end
 end
 
+-- Case.OnGates(activityFrame), set by UI.lua, is called as a slot's gates have gone and as they start to come
+-- back: what a skin has round the slot shows only while they're away.
+local function GatesMoved(fx)
+    if Case.OnGates and not fx.preview then
+        Case.OnGates(fx.owner)
+    end
+end
+
 local function Finish(fx)
     local owner = fx.owner
     if fx.style then
@@ -2830,10 +3001,12 @@ function Tick(fx, elapsed)
             fx.phase, fx.t, fx.entered = "closing", style.closeFor * (1 - Clamp01(fx.t / style.openFor)), true
         elseif fx.t >= style.openFor then
             fx.phase, fx.t, fx.entered = "open", fx.t - style.openFor, true
+            GatesMoved(fx)
         end
     elseif fx.phase == "open" then
         if not fx.want then
             fx.phase, fx.t, fx.entered = "closing", 0, true
+            GatesMoved(fx)
         end
     elseif fx.phase == "closing" then
         if fx.want and style.reversible then
@@ -2858,8 +3031,8 @@ function Tick(fx, elapsed)
     if fx.claim then
         ClaimTick(fx)
         local since = fx.landedAt and Now() - fx.landedAt
-        if fx.claimHeld and fx.phase == "open" and not fx.land and fx.t > CLAIM_SETTLE and since and since > CLAIM_SETTLE
-            and (fx.claim.name or since > CLAIM_NAME_WAIT) then
+        if fx.claimHeld and fx.phase == "open" and not fx.land and not fx.bestPlays and fx.t > CLAIM_SETTLE and since
+            and since > CLAIM_SETTLE and (fx.claim.name or since > CLAIM_NAME_WAIT) then
             fx.settling = true
         end
     end
@@ -2901,9 +3074,17 @@ function Case.Close(activityFrame)
     end
 end
 
+-- Whether the case stands open, its gates away.
+function Case.IsOpen(activityFrame)
+    local fx = activityFrame and activityFrame.bgvFX
+    return fx ~= nil and fx.phase == "open"
+end
+
+-- Opening, open or closing; or unlocking in front of the player (Changes.lua).
 function Case.IsAnimating(activityFrame)
     local fx = activityFrame and activityFrame.bgvFX
     return fx ~= nil and fx.phase ~= "closed" and fx.phase ~= "tail"
+        or BGV.Changes ~= nil and BGV.Changes.Owns(activityFrame)
 end
 
 -- The slot at rest: its gates shut over the face, nothing running.
@@ -3014,6 +3195,27 @@ function Case.OpenClaim(activityFrame, reward, icons)
         -- open, perhaps settled (its ticker stopped): it spins again and lands on the new reward
         EnsureTicker(fx)
     end
+end
+
+-- Makes a slot's case and its style's art before they're needed (UI.PrepareReveal), so the reveal has
+-- less to do in the frame it starts in. Only for a slot without a case yet and with the vault closed:
+-- nothing of it is seen. (Random picks each opening's style as it opens: its art waits until then.)
+function Case.Ready(activityFrame)
+    if AnimationsDisabled() or not activityFrame or activityFrame.bgvFX or VaultIsOpen() then
+        return
+    end
+    local fx = EnsureFX(activityFrame)
+    EnsureParticles(fx)
+    EnsureClaimLabel(fx)
+    if Case.Choice() ~= Case.RANDOM then
+        fx.playingOut = true
+        Prepare(fx)
+        fx.style, fx.styleID = PickStyle(fx)
+        fx.phase, fx.t, fx.entered, fx.flags = "opening", 0, true, {}
+        CallStyle(fx, "Enter")
+        fx.playingOut = nil
+    end
+    Case.Stop(activityFrame)
 end
 
 -- A slot whose reward hasn't loaded yet: its gates shut over it, still, so nothing shows before

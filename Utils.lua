@@ -85,6 +85,40 @@ function Utils.Protect(label, fn)
     end
 end
 
+-- `fn` as a script that runs every frame: an error in it is noted and takes the script off, or it
+-- would fail again on every frame after.
+local function EveryFrame(fn)
+    return function(self, elapsed)
+        local ok, err = pcall(fn, self, elapsed)
+        if not ok then
+            self:SetScript("OnUpdate", nil)
+            Utils.NoteError("OnUpdate", err)
+        end
+    end
+end
+
+-- Sets a script on one of the addon's own frames, guarded like everything else the game calls.
+function Utils.Script(frame, script, fn)
+    if fn then
+        fn = script == "OnUpdate" and EveryFrame(fn) or Utils.Protect(script, fn)
+    end
+    frame:SetScript(script, fn)
+end
+
+function Utils.AddScript(frame, script, fn)
+    frame:HookScript(script, Utils.Protect(script, fn))
+end
+
+-- An entry to choose in one of the game's menus. The game's menu code asks it whether it's chosen and
+-- tells it when it's picked, so both are guarded too.
+function Utils.MenuRadio(parent, text, selected, choose)
+    return parent:CreateRadio(text, Utils.Protect("menu", selected), Utils.Protect("menu", choose))
+end
+
+function Utils.MenuCheckbox(parent, text, selected, choose)
+    return parent:CreateCheckbox(text, Utils.Protect("menu", selected), Utils.Protect("menu", choose))
+end
+
 function Utils.CopyDefaults(target, defaults)
     if type(target) ~= "table" then
         target = {}
@@ -134,16 +168,39 @@ function Utils.GameText(global, english)
     return Utils.GlobalString(global, BGV.L[english])
 end
 
+-- The raid difficulties, from the easiest: their IDs aren't in order (Raid Finder is 17, Mythic 16).
+Utils.RAID_RANK = { [17] = 1, [14] = 2, [15] = 3, [16] = 4 }
+
+-- The newer raid difficulties, and the one each behaves as (Blizzard's rule for its own journal): the
+-- flexible Mythic of lairs and one-boss raids is Mythic, a lair's World is Raid Finder.
+local RAID_BASE = { [233] = 16, [250] = 17 }
+
+-- The difficulty in RAID_RANK that a raid difficulty is or behaves as. The vault gives a kill's and a
+-- slot's as the game has them, so both go through here. One nothing is known about stays as it is.
+function Utils.RaidDifficulty(difficultyID)
+    if not Utils.IsUsableNumber(difficultyID) or difficultyID <= 0 or Utils.RAID_RANK[difficultyID] then
+        return difficultyID
+    end
+    local base = Utils.Call(GetBaseDifficultyID, difficultyID)
+    if Utils.IsUsableNumber(base) and Utils.RAID_RANK[base] then
+        return base
+    end
+    return RAID_BASE[difficultyID] or difficultyID
+end
+
 -- Difficulty names in the addon's language, for when it isn't the game's.
 local DIFFICULTY_TEXT = {
     [1] = "Normal", [2] = "Heroic", [8] = "Mythic Keystone", [14] = "Normal", [15] = "Heroic",
-    [16] = "Mythic", [17] = "Raid Finder", [23] = "Mythic",
+    [16] = "Mythic", [17] = "Raid Finder", [23] = "Mythic", [250] = "World",
 }
+-- Flexible Mythic goes by Mythic, as in the journal (its own name is "Mythic (Flexible Raiding)").
+local DIFFICULTY_SHOWN = { [233] = 16 }
 
 function Utils.DifficultyName(difficultyID)
     if not Utils.IsUsableNumber(difficultyID) or difficultyID <= 0 then
         return nil
     end
+    difficultyID = DIFFICULTY_SHOWN[difficultyID] or difficultyID
     if DIFFICULTY_TEXT[difficultyID] and BGV.Locale and BGV.Locale.Foreign() then
         return BGV.L[DIFFICULTY_TEXT[difficultyID]]
     end
@@ -379,6 +436,12 @@ function Utils.ShowBisTiers()
     return not BetterGreatVaultDB or BetterGreatVaultDB.showBisTiers ~= false
 end
 
+-- The tiers shown: the setting on, and the list this season's (in another, its letters would be
+-- last season's, so the reels and the loot table show none, and no Tier column).
+function Utils.BisTiersActive()
+    return Utils.ShowBisTiers() and not (BGV.Bis and type(BGV.Bis.ForThisSeason) == "function" and not BGV.Bis.ForThisSeason())
+end
+
 -- Slot animations off (settings): the vault's slots show still gates, and rewards stay Blizzard's.
 function Utils.AnimationsOff()
     return BetterGreatVaultDB ~= nil and BetterGreatVaultDB.disableAnimations == true
@@ -401,7 +464,7 @@ function Utils.CreateLootSpecButton(parent, flat)
         button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
         button:SetSize(170, 20)
     end
-    button:SetScript("OnClick", function(self)
+    Utils.Script(button, "OnClick", function(self)
         if not Utils.OpenLootSpecMenu(self) then
             Utils.CycleLootSpec()
         end
@@ -421,7 +484,7 @@ function Utils.RefreshLootSpecButton(button)
     -- Wide enough for its label in any language.
     local label = button.GetFontString and button:GetFontString()
     if label and label.GetStringWidth then
-        button:SetWidth(math.max(200, math.ceil((label:GetStringWidth() or 0) + 24)))
+        button:SetWidth(math.max(200, Utils.TextWidth(label) + 24))
     end
     button:Show()
 end
@@ -432,20 +495,20 @@ function Utils.OpenLootSpecMenu(anchor)
     if not (MenuUtil and type(MenuUtil.CreateContextMenu) == "function") then
         return false
     end
-    MenuUtil.CreateContextMenu(anchor, function(_, root)
-        root:CreateRadio(BGV.L["Current Specialization"], function()
+    MenuUtil.CreateContextMenu(anchor, Utils.Protect("menu", function(_, root)
+        Utils.MenuRadio(root, BGV.L["Current Specialization"], function()
             return not Utils.HasExplicitLootSpec()
         end, function()
             Utils.SetLootSpec(0)
         end)
         for _, spec in ipairs(Utils.AvailableSpecs()) do
-            root:CreateRadio(spec.name, function()
+            Utils.MenuRadio(root, spec.name, function()
                 return Utils.HasExplicitLootSpec() and Utils.LootSpecID() == spec.id
             end, function()
                 Utils.SetLootSpec(spec.id)
             end)
         end
-    end)
+    end))
     return true
 end
 
@@ -668,6 +731,16 @@ function Utils.FontString(parent, layer, key)
     return text
 end
 
+-- The width of a font string's text on one line, whatever width the string is set to: GetStringWidth
+-- measures a text cut short as short as it's shown.
+function Utils.TextWidth(fontString)
+    local width = fontString.GetUnboundedStringWidth and fontString:GetUnboundedStringWidth()
+    if not Utils.IsUsableNumber(width) then
+        width = fontString:GetStringWidth()
+    end
+    return Utils.IsUsableNumber(width) and math.ceil(width) or 0
+end
+
 function Utils.ApplyFontSize()
     local offset = Utils.FontOffset()
     for key, spec in pairs(FONT_TEMPLATES) do
@@ -689,6 +762,60 @@ end
 
 Utils.ApplyFontSize()
 
+-- A slot of the vault as a chip (the minimap popup, the characters' page): a small box with a bar along its
+-- bottom. `text` is its font string.
+function Utils.CreateChip(parent, width, height, text)
+    local chip = { text = text }
+    chip.fill = Utils.Pixel(parent, "ARTWORK", 1, 1, 1, 1)
+    chip.bar = Utils.Pixel(parent, "ARTWORK", 1, 1, 1, 1)
+    chip.bar:SetDrawLayer("ARTWORK", 1)
+    chip.bar:SetHeight(2)
+    chip.bar:SetPoint("BOTTOMLEFT", chip.fill, "BOTTOMLEFT", 0, 0)
+    text:SetWordWrap(false)
+    text:SetJustifyH("CENTER")
+    text:SetPoint("CENTER", chip.fill, "CENTER", 0, 1)
+    Utils.SizeChip(chip, width, height)
+    return chip
+end
+
+function Utils.SizeChip(chip, width, height)
+    chip.width = width
+    chip.fill:SetSize(width, height)
+    chip.text:SetWidth(width - 4)
+end
+
+function Utils.ShowChip(chip, shown)
+    chip.fill:SetShown(shown)
+    chip.text:SetShown(shown)
+    if not shown then
+        chip.bar:Hide()
+    end
+end
+
+-- Unlocked, it's filled with the accent and says what the slot `gives`. Locked (`gives` nil), it shows the
+-- progress, with the bar as far along.
+function Utils.PaintChip(chip, accent, gives, progress, threshold)
+    local r, g, b = accent[1], accent[2], accent[3]
+    if gives then
+        chip.fill:SetVertexColor(r, g, b, 0.24)
+        chip.bar:SetVertexColor(r, g, b, 1)
+        chip.bar:SetWidth(chip.width)
+        chip.bar:Show()
+        chip.text:SetTextColor(0.96, 0.96, 0.96)
+        chip.text:SetText(gives)
+        return
+    end
+    progress = Utils.IsUsableNumber(progress) and progress or 0
+    threshold = Utils.IsUsableNumber(threshold) and threshold or 0
+    local share = threshold > 0 and math.max(0, math.min(1, progress / threshold)) or 0
+    chip.fill:SetVertexColor(1, 1, 1, 0.05)
+    chip.bar:SetVertexColor(r, g, b, 0.6)
+    chip.bar:SetWidth(math.max(1, math.floor(chip.width * share + 0.5)))
+    chip.bar:SetShown(share > 0)
+    chip.text:SetTextColor(0.6, 0.6, 0.64)
+    chip.text:SetText(string.format("%d/%d", progress, threshold))
+end
+
 -- A flat button in the addon's own style (dark fill, 1px border, soft hover glow). Its label is
 -- a plain font string rather than the button's own text (SetFontString): in the game, button
 -- text showed Cyrillic as boxes while the plain font strings around it (headings, notes) showed
@@ -709,12 +836,12 @@ function Utils.CreateFlatButton(parent, width, height)
         text:SetPoint("RIGHT", button, "RIGHT", -8, dip)
     end
     Place(0)
-    button:HookScript("OnMouseDown", function(self)
+    Utils.AddScript(button, "OnMouseDown", function(self)
         if self:IsEnabled() then
             Place(-1)
         end
     end)
-    button:HookScript("OnMouseUp", function()
+    Utils.AddScript(button, "OnMouseUp", function()
         Place(0)
     end)
     function button:SetText(value)
@@ -910,7 +1037,7 @@ function Utils.CreateEmblem(parent, size)
     end
 
     -- Each showing starts over from the slow spin.
-    emblem:SetScript("OnShow", function()
+    Utils.Script(emblem, "OnShow", function()
         spin.t, spin.speed, spin.effect, spin.scale, spin.velocity, spin.spawn = SPIN_START, SPIN_SLOW, 0, 1, 0, 0
         for _, puff in ipairs(puffs) do
             puff.active = false
@@ -922,7 +1049,7 @@ function Utils.CreateEmblem(parent, size)
     function emblem:SetAnimated(on)
         if self.bgvAnimated ~= on then
             self.bgvAnimated = on
-            self:SetScript("OnUpdate", on and Animate or nil)
+            Utils.Script(self, "OnUpdate", on and Animate or nil)
         end
     end
     emblem:SetAnimated(true)

@@ -180,7 +180,7 @@ local function ScrollTo(id)
     scrollAnim.to = target
     scrollAnim.t = 0
     scrollAnim.play = true
-    scroll:SetScript("OnUpdate", scrollAnim.Step)
+    BGV.Utils.Script(scroll, "OnUpdate", scrollAnim.Step)
 end
 
 -- A link in the left menu, to a section of the page. `bottom` pins it to the bottom of the menu.
@@ -213,14 +213,14 @@ local function MakeLink(parent, text, id, bottom)
     underline:SetPoint("TOPRIGHT", label, "BOTTOMRIGHT", 0, -1)
     underline:Hide()
 
-    link:SetScript("OnClick", function(self)
+    BGV.Utils.Script(link, "OnClick", function(self)
         ScrollTo(self.id)
     end)
-    link:SetScript("OnEnter", function(self)
+    BGV.Utils.Script(link, "OnEnter", function(self)
         self.label:SetTextColor(0.96, 0.96, 0.96)
         underline:Show()
     end)
-    link:SetScript("OnLeave", function(self)
+    BGV.Utils.Script(link, "OnLeave", function(self)
         underline:Hide()
         if not self.selected then
             self.label:SetTextColor(0.46, 0.46, 0.48)
@@ -316,14 +316,14 @@ local function MakeCheckbox(parent, label, getter, setter, options)
         self:EnableMouse(enabled)
     end
 
-    row:SetScript("OnClick", function(self)
+    BGV.Utils.Script(row, "OnClick", function(self)
         setter(not getter())
         self:Refresh()
     end)
-    row:SetScript("OnEnter", function()
+    BGV.Utils.Script(row, "OnEnter", function()
         text:SetTextColor(1, 1, 1)
     end)
-    row:SetScript("OnLeave", function()
+    BGV.Utils.Script(row, "OnLeave", function()
         text:SetTextColor(0.92, 0.92, 0.92)
     end)
 
@@ -354,7 +354,7 @@ local function ConfirmClicks(button, text, question, action)
         button:SetText(text)
         Paint(1, 1, 1)
     end
-    button:SetScript("OnClick", function()
+    BGV.Utils.Script(button, "OnClick", function()
         if armed then
             Disarm()
             action()
@@ -366,14 +366,14 @@ local function ConfirmClicks(button, text, question, action)
         button:SetText(question)
         Paint(1, 0.38, 0.32)
         if C_Timer and type(C_Timer.After) == "function" then
-            C_Timer.After(4, function()
+            C_Timer.After(4, BGV.Utils.Protect("settings", function()
                 if armed and token == mine then
                     Disarm()
                 end
-            end)
+            end))
         end
     end)
-    button:SetScript("OnHide", Disarm)
+    BGV.Utils.Script(button, "OnHide", Disarm)
 end
 
 -- A row of flat buttons, each { text, width, onClick, confirm, sketch, sketchHides }. `options`
@@ -389,26 +389,32 @@ local function MakeButtons(parent, specs, options)
         if spec.confirm then
             ConfirmClicks(button, spec.text, spec.confirm, spec.onClick)
         else
-            button:SetScript("OnClick", spec.onClick)
+            BGV.Utils.Script(button, "OnClick", spec.onClick)
         end
         Sketch(button, spec.sketch, function()
             return button:GetText()
         end, spec.sketchHides)
         row.buttons[index] = button
     end
-    -- Wider and taller with the text size.
+    -- Wider and taller with the text size, wide enough for their labels in any language; one the page has
+    -- no more room for beside the others goes below them. Returns the row's height.
+    local left = PAD + 28 * (options.indent or 0)
     local function Size(scale, height)
-        local x = 0
+        local room = math.max(200, (parent:GetWidth() or 0) - left - 16)
+        local x, y, widest = 0, 0, 1
         for _, button in ipairs(row.buttons) do
-            local label = button:GetFontString()
-            local textWidth = label and label:GetStringWidth() or 0
-            local width = math.max(math.floor(button.baseWidth * scale + 0.5), math.ceil(textWidth + 24))
+            local width = math.min(room, math.max(math.floor(button.baseWidth * scale + 0.5), BGV.Utils.TextWidth(button:GetFontString()) + 24))
+            if x > 0 and x + width > room then
+                x, y = 0, y + height + 10
+            end
             button:SetSize(width, height)
             button:ClearAllPoints()
-            button:SetPoint("LEFT", row, "LEFT", x, 0)
+            button:SetPoint("TOPLEFT", row, "TOPLEFT", x, -y)
+            widest = math.max(widest, x + width)
             x = x + width + 8
         end
-        row:SetSize(math.max(1, x - 8), height)
+        row:SetSize(widest, y + height)
+        return y + height
     end
     Size(1, BUTTON_H)
     if options.requires then
@@ -421,10 +427,11 @@ local function MakeButtons(parent, specs, options)
         end
         widgets[#widgets + 1] = row
     end
-    layout[#layout + 1] = { widget = row, x = PAD + 28 * (options.indent or 0), height = BUTTON_H + 10,
-        resize = function(offset, scale10)
-            Size(scale10, BUTTON_H + offset)
-        end }
+    local item = { widget = row, x = left, height = BUTTON_H + 10 }
+    function item.resize(offset, scale10)
+        item.height = Size(scale10, BUTTON_H + offset) - offset + 10
+    end
+    layout[#layout + 1] = item
     return row
 end
 
@@ -484,7 +491,7 @@ local function MakeSlider(parent, spec)
         fill:SetShown(current ~= 0)
         value:SetText(spec.format(current))
     end
-    slider:SetScript("OnValueChanged", function(_, raw)
+    BGV.Utils.Script(slider, "OnValueChanged", function(_, raw)
         local current = math.floor(raw + 0.5)
         Paint(current)
         if not quiet and current ~= spec.getter() then
@@ -548,7 +555,7 @@ local function MakeColorRow(parent)
         RefreshAccent()
     end
 
-    swatch:SetScript("OnClick", function()
+    BGV.Utils.Script(swatch, "OnClick", function()
         if SpecAccentOn() then
             return
         end
@@ -631,7 +638,7 @@ local function MakeAboutCard(parent)
             BGV.News.Show()
         end
     end))
-    version:SetScript("OnEnter", function(self)
+    BGV.Utils.Script(version, "OnEnter", function(self)
         card.meta:SetTextColor(0.96, 0.96, 0.96)
         if GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -639,7 +646,7 @@ local function MakeAboutCard(parent)
             GameTooltip:Show()
         end
     end)
-    version:SetScript("OnLeave", function()
+    BGV.Utils.Script(version, "OnLeave", function()
         card.meta:SetTextColor(0.62, 0.62, 0.66)
         if GameTooltip then
             GameTooltip:Hide()
@@ -674,22 +681,22 @@ local function MakeLinkRow(parent, link)
         box:SetCursorPosition(0)
         Pixel(box, "BACKGROUND", 0.12, 0.12, 0.135, 1):SetAllPoints()
         BoxBorder(box, box)
-        box:SetScript("OnEditFocusGained", function(self)
+        BGV.Utils.Script(box, "OnEditFocusGained", function(self)
             self:HighlightText()
         end)
-        box:SetScript("OnEditFocusLost", function(self)
+        BGV.Utils.Script(box, "OnEditFocusLost", function(self)
             self:HighlightText(0, 0)
             self:SetCursorPosition(0)
         end)
         -- Read only: typing puts the address back.
-        box:SetScript("OnTextChanged", function(self, userInput)
+        BGV.Utils.Script(box, "OnTextChanged", function(self, userInput)
             if userInput then
                 self:SetText(link.url)
                 self:HighlightText()
             end
         end)
-        box:SetScript("OnEscapePressed", box.ClearFocus)
-        box:SetScript("OnEnterPressed", box.ClearFocus)
+        BGV.Utils.Script(box, "OnEscapePressed", box.ClearFocus)
+        BGV.Utils.Script(box, "OnEnterPressed", box.ClearFocus)
         row.box = box
     else
         local soon = BGV.Utils.FontString(row, "OVERLAY", "HighlightSmall")
@@ -740,21 +747,21 @@ local function OpenStyleMenu(anchor, onPick)
     end
     local Case = BGV.Case
     local Utils = BGV.Utils
-    MenuUtil.CreateContextMenu(anchor, function(_, root)
+    MenuUtil.CreateContextMenu(anchor, BGV.Utils.Protect("menu", function(_, root)
         local function Radio(parent, text, value)
-            local entry = parent:CreateRadio(text, function()
+            local entry = BGV.Utils.MenuRadio(parent, text, function()
                 return Case.Choice() == value
             end, function()
                 onPick(value)
             end)
             -- Pointing at a style plays it beside the menu (Case.ShowPreview).
             if entry and type(entry.SetOnEnter) == "function" and type(entry.SetOnLeave) == "function" then
-                entry:SetOnEnter(function(frame)
+                entry:SetOnEnter(Utils.Protect("menu", function(frame)
                     Case.ShowPreview(frame, value)
-                end)
-                entry:SetOnLeave(function()
+                end))
+                entry:SetOnLeave(Utils.Protect("menu", function()
                     Case.HidePreview()
-                end)
+                end))
             end
         end
         Radio(root, string.format(L["Match specialization (%s)"], Case.StyleName(Case.SpecStyle())), Case.SPEC)
@@ -787,7 +794,7 @@ local function OpenStyleMenu(anchor, onPick)
         end
         root:CreateDivider()
         Radio(root, L["Random"], Case.RANDOM)
-    end)
+    end))
 end
 
 local function BuildGreatVault()
@@ -824,6 +831,14 @@ local function BuildGreatVault()
         DB().disableCollectFaces = not value
     end, { indent = 1, requires = AnimatedSlots, sketch = "sad" })
     MakeNote(child, string.format(L["While you point at %s (a reward in place of an item), your completed slots look disappointed. The best reward's slot takes it hardest."], collect), 2)
+    MakeCheckbox(child, L["Play what changed"], function()
+        local saved = DB()
+        return not saved or saved.playChanges ~= false
+    end, function(value)
+        DB().playChanges = value and true or false
+        BGV.UI.RefreshOpenFrame()
+    end, { indent = 1, requires = AnimatedSlots, sketch = "changes" })
+    MakeNote(child, L["Opening the vault plays what's new since your last visit, once: counts go up, slots unlock, and all nine unlocked light up."], 2)
     MakeCheckbox(child, L["Best-in-Slot tiers"], function()
         return BGV.Utils.ShowBisTiers()
     end, function(value)
@@ -831,10 +846,14 @@ local function BuildGreatVault()
         RefreshAccent()
     end, { sketch = "bis" })
     MakeNote(child, L["Colors items by their Best-in-Slot tier for your loot spec, from Wowhead's guides, and adds the loot table's Tier column."])
+    MakeNote(child, L["With slot animations on, an S-tier reward lands with a flash, rays and sparks."])
     -- The game version the list was read for (Bis.lua), so players can tell a list from an older patch.
     local bisSource = BGV.Bis and BGV.Bis.SOURCE
     if bisSource then
         MakeNote(child, string.format(L["List from Wowhead's guides for patch %s, build %s."], bisSource.patch, bisSource.build))
+        if type(BGV.Bis.ForThisSeason) == "function" and not BGV.Bis.ForThisSeason() then
+            MakeNote(child, L["That list is last season's, so no tiers show until an update brings this season's."])
+        end
     end
     MakeCheckbox(child, L["Click a slot for its loot table"], function()
         local saved = DB()
@@ -861,6 +880,24 @@ local function BuildGreatVault()
         DB().remindRewards = value and true or false
     end, { sketch = "remind" })
     MakeNote(child, L["At login, a line in chat when rewards are waiting in the Great Vault."])
+
+    MakeGap(10)
+    MakeSubheader(child, L["Characters"])
+    MakeCheckbox(child, L["Track this character"], function()
+        local saved = DB()
+        return not saved or saved.trackCharacter ~= false
+    end, function(value)
+        BGV.Characters.SetTracked(value)
+    end, { sketch = "track" })
+    MakeNote(child, L["Adds this character's vault to the loot table's Characters tab, which all of your characters share."])
+    MakeCheckbox(child, L["Only max-level characters"], function()
+        local saved = DB()
+        return not saved or saved.onlyMaxLevel ~= false
+    end, function(value)
+        DB().onlyMaxLevel = value and true or false
+        BGV.LootTable.RefreshCharacters()
+    end, { sketch = "maxlevel" })
+    MakeNote(child, L["Characters below the maximum level are left out of the list and the minimap popup."])
 end
 
 local function ButtonShown()
@@ -917,6 +954,16 @@ local function BuildMinimap()
         return ButtonShown() and (not saved or saved.minimapPopup ~= false)
     end })
     MakeNote(child, L["The fewest runs that unlock a slot or raise a reward, with the item level the vault gives."], 3)
+    MakeCheckbox(child, L["Alts with rewards"], function()
+        local saved = DB()
+        return not saved or saved.popupAlts ~= false
+    end, function(value)
+        DB().popupAlts = value and true or false
+    end, { indent = 2, sketch = "alts", requires = function()
+        local saved = DB()
+        return ButtonShown() and (not saved or saved.minimapPopup ~= false)
+    end })
+    MakeNote(child, L["One line: how many of your other characters have rewards waiting."], 3)
     MakeCheckbox(child, L["Lock position"], function()
         local saved = DB()
         return saved and saved.lockMinimap == true
@@ -939,6 +986,16 @@ local function BuildMinimap()
         CallIfThere(BGV.Minimap and BGV.Minimap.UpdateFade)
     end, { indent = 1, requires = ButtonShown, sketch = "fade" })
     MakeNote(child, L["The button stays faint until you point at it. It shows fully while rewards are waiting."], 2)
+    MakeCheckbox(child, L["Turn when a slot unlocks"], function()
+        local saved = DB()
+        return not saved or saved.minimapTurn ~= false
+    end, function(value)
+        DB().minimapTurn = value and true or false
+        if value then
+            BGV.Minimap.Turn()
+        end
+    end, { indent = 1, requires = ButtonShown, sketch = "turn" })
+    MakeNote(child, L["The handle makes one full turn, without a sound or a message."], 2)
 end
 
 -- Text size: the addon's fonts, then everything that lays text out.
@@ -968,21 +1025,21 @@ local function OpenLanguageMenu(anchor, onPick)
     if not (MenuUtil and type(MenuUtil.CreateContextMenu) == "function") then
         return
     end
-    MenuUtil.CreateContextMenu(anchor, function(_, root)
-        root:CreateRadio(L["Game language"], function()
+    MenuUtil.CreateContextMenu(anchor, BGV.Utils.Protect("menu", function(_, root)
+        BGV.Utils.MenuRadio(root, L["Game language"], function()
             return BGV.Locale.Choice() == "auto"
         end, function()
             onPick("auto")
         end)
         for _, language in ipairs(BGV.Locale.LANGUAGES) do
             local code = language.code
-            root:CreateRadio(language.name, function()
+            BGV.Utils.MenuRadio(root, language.name, function()
                 return BGV.Locale.Choice() == code
             end, function()
                 onPick(code)
             end)
         end
-    end)
+    end))
 end
 
 local function BuildLanguage()
@@ -1129,9 +1186,16 @@ local function BuildTools()
                 CallIfThere(BGV.LootTable and BGV.LootTable.Show, nil)
             end)
         end },
+    })
+    MakeButtons(child, {
         { text = L["Loot database"], onClick = function()
             Launch(function()
                 CallIfThere(BGV.LootTable and BGV.LootTable.ShowDatabase)
+            end)
+        end },
+        { text = L["Characters"], onClick = function()
+            Launch(function()
+                CallIfThere(BGV.LootTable and BGV.LootTable.ShowCharacters)
             end)
         end },
     })
@@ -1176,8 +1240,10 @@ local function BuildTools()
     MakeNote(child, table.concat({
         "|cffe6e6e6/bgv status|r   " .. L["this week's Great Vault"],
         "|cffe6e6e6/bgv db|r   " .. L["loot database"],
+        "|cffe6e6e6/bgv alts|r   " .. L["your characters' vaults"],
         "|cffe6e6e6/bgv debug|r   " .. L["debug mode, and print the Great Vault's slots"],
         "|cffe6e6e6/bgv refresh|r   " .. L["read the Great Vault again"],
+        "|cffe6e6e6/bgv replay|r   " .. L["play this week's progress in the vault again"],
         "|cffe6e6e6/bgv perf|r   " .. L["what the addon costs: CPU, memory and animations"],
         "|cffe6e6e6/bgv reset|r   " .. L["reset settings"],
     }, "\n"), true)
@@ -1205,7 +1271,7 @@ local function BuildContent()
     scrollAnim = { play = false, from = 0, to = 0, t = 0 }
     if BGV.SettingsPreview then
         BGV.SettingsPreview.SetPage(panel)
-        panel:HookScript("OnHide", BGV.SettingsPreview.Hide)
+        BGV.Utils.AddScript(panel, "OnHide", BGV.SettingsPreview.Hide)
     end
 
     local left = CreateFrame("Frame", nil, panel)
@@ -1321,7 +1387,7 @@ local function BuildContent()
     panel.bgvFit = Fit
     Fit()
 
-    scroll:SetScript("OnMouseWheel", function(self, delta)
+    BGV.Utils.Script(scroll, "OnMouseWheel", function(self, delta)
         scrollAnim.play = false
         self:SetScript("OnUpdate", nil)
         local current = self:GetVerticalScroll()
@@ -1361,7 +1427,7 @@ local function Build()
     panel:EnableMouse(true)
     panel:Hide()
 
-    panel:SetScript("OnShow", function(self)
+    BGV.Utils.Script(panel, "OnShow", function(self)
         if not self.bgvBuilt then
             self.bgvBuilt = true
             BuildContent()
@@ -1373,7 +1439,7 @@ local function Build()
         BGV.Settings.Refresh()
         ScrollTo(1)
     end)
-    panel:SetScript("OnSizeChanged", function(self)
+    BGV.Utils.Script(panel, "OnSizeChanged", function(self)
         if self.bgvFit then
             self.bgvFit()
         end
@@ -1405,7 +1471,7 @@ end
 -- binding changes send this too): while the page shows; showing it refreshes it anyway.
 local bindingEvents = CreateFrame("Frame")
 bindingEvents:RegisterEvent("UPDATE_BINDINGS")
-bindingEvents:SetScript("OnEvent", function()
+BGV.Utils.Script(bindingEvents, "OnEvent", function()
     if panel and panel:IsVisible() then
         BGV.Settings.Refresh()
     end

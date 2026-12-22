@@ -519,6 +519,8 @@ function H.Boot(reference, testsDir)
     BGV.Tooltip = Permissive({})
     BGV.Minimap = Permissive({})
     BGV.Settings = Permissive({})
+    -- parts these scenarios don't play (Core.lua stops when one of the addon's files is missing)
+    BGV.SettingsPreview, BGV.News, BGV.Changes, BGV.CharacterPage = Permissive({}), Permissive({}), Permissive({}), Permissive({})
     BGV.GreatVault = Permissive({
         GetSnapshot = function()
             return H.vaultSlots
@@ -543,6 +545,7 @@ function H.Boot(reference, testsDir)
     BGV.GreatVault.GetSnapshot = function()
         return H.vaultSlots
     end
+    H.LoadFile("Characters.lua")
     H.LoadFile("ItemLinks.lua")
     H.LoadFile("LootTable.lua", true)
     H.LoadFile("Core.lua")

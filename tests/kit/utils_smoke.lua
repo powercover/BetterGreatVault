@@ -64,5 +64,11 @@ function GetSpecialization() return 3 end
 function GetSpecializationInfo(index) local spec = SPECS[index] return spec[1], spec[2] end
 check(Utils.CurrentSpecID() == 1480, "the bare globals as a fallback")
 
+-- a menu's builder is run by the game on its own, so an error in it has to stop in the addon
+MenuUtil = { CreateContextMenu = function(owner, builder) builder(owner, setmetatable({}, { __index = function() error("no such entry") end })) end }
+check(pcall(Utils.OpenLootSpecMenu, {}), "a menu that can't be built raises nothing")
+noted = table.remove(BGV.errors)
+check(noted and noted.label == "menu" and #BGV.errors == 0, "it's noted: " .. tostring(noted and noted.message))
+
 for _, e in ipairs(BGV.errors) do check(false, "an error was caught and noted: " .. tostring(e.label) .. ": " .. tostring(e.message)) end
 print(fails == 0 and "utils checks passed" or (fails .. " utils checks failed"))

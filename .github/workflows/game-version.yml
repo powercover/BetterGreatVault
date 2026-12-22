@@ -1,0 +1,31 @@
+# Every day: are the game's current versions (live and test realms) all in the TOC? One that isn't shows
+# the addon as out of date to its players. A missing one becomes an issue assigned to the repository's
+# owner, whom GitHub e-mails about it: once while it's on a test realm, once when it's live. See
+# tests/kit/version_watch.py. If Blizzard's server can't be read, the run fails, which GitHub e-mails too.
+# (GitHub pauses scheduled workflows after 60 days without a commit, and says so by e-mail first.)
+name: Game version
+
+on:
+  schedule:
+    # after the usual maintenance hours in America, when patches first go live
+    - cron: "23 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    # not in copies of the repository
+    if: github.repository == 'powercover/BetterGreatVault'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the addon
+        uses: actions/checkout@v7
+
+      - name: Compare the versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tests/kit/version_watch.py --issue

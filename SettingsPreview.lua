@@ -223,6 +223,21 @@ local function Dots(x1, y1, bx, by, x2, y2, color)
     end
 end
 
+-- An arrow most of the way round (x, y), clockwise from the top.
+local function Circling(x, y, radius, color)
+    local first, last = -90, 200
+    for degree = first, last, 6 do
+        local angle = math.rad(degree)
+        Fill(x + math.cos(angle) * radius - 1, y + math.sin(angle) * radius - 1, 2, 2, color, 5)
+    end
+    local angle = math.rad(last + 8)
+    local tipX, tipY = x + math.cos(angle) * radius, y + math.sin(angle) * radius
+    for _, turn in ipairs({ 2.2, -2.2 }) do
+        local back = angle + math.pi / 2 + turn
+        Bar(tipX, tipY, tipX + math.cos(back) * 8, tipY + math.sin(back) * 8, 2, color)
+    end
+end
+
 -- A label in the sketch's small fixed font, `width` wide in the window's units (its box's
 -- inside): a longer one is cut with "...", or wraps onto more lines with `wrap`. point: "LEFT"
 -- (starts at x), "CENTER", or "TOPLEFT" (for a wrapping one).
@@ -297,7 +312,8 @@ local SLOT_X = { 110, 168, 226 }
 local ROW_Y = { 30, 70, 110 }
 
 -- The Great Vault: its title, the loot spec button, three rows of a label, art and three slots,
--- and Collect. o.slots / o.done: slots lit / completed, keyed "row slot" from "11".
+-- and Collect. o.slots / o.done: slots lit / completed, keyed "row slot" from "11". o.counts: how far the
+-- locked ones are, 0 to 1; o.unlocks: one unlocking.
 local function Vault(o)
     Rect(0, 0, 284, 164, "sk", 0)
     Label(142, 11, L["Great Vault"], "CENTER", nil, 120)
@@ -325,6 +341,22 @@ local function Vault(o)
                     Rect(x + 10, y + 12, 32, 3, "line", 4)
                     Rect(x + 8, y + 19, 36, 3, "line", 4)
                 end
+            end
+            local share = o.counts and o.counts[key]
+            if share then
+                -- the frame, lit from the left as far as the slot has come
+                Rect(x, y, 1.5, 34, "litfill", 4)
+                Rect(x, y, 52 * share, 1.5, "litfill", 4)
+                Rect(x, y + 32.5, 52 * share, 1.5, "litfill", 4)
+            end
+            if o.unlocks == key then
+                -- the light halfway across, and the lock it's about to reach
+                Rect(x + 1, y + 1, 24, 32, litFill, 3)
+                Rect(x + 24, y + 1, 2, 32, "litfill", 5)
+                Rect(x + 26, y + 1, 25, 32, SK_FILL, 3)
+                Round(x + 39, y + 17, 7, "line", 4)
+                Round(x + 39, y + 17, 2.2, CANVAS_BG, 5)
+                Edges(ox + x * sc, oy + y * sc, 52 * sc, 34 * sc, hl, 6)
             end
         end
     end
@@ -369,6 +401,32 @@ local function LootTable(o)
     end
 end
 
+-- The loot table's page of characters: the views' names, a header, and a row for each, with its nine slots.
+-- o.mine: this character's row lit; o.low: the last two, below the maximum level, crossed out.
+local function CharacterList(o)
+    Rect(0, 0, 284, 164, "sk", 0)
+    Rect(10, 9, 40, 3, "line", 2)
+    Rect(58, 9, 40, 3, "line", 2)
+    Label(106, 10, L["Characters"], "LEFT", hl, 120)
+    Rect(8, 20, 268, 8, "raised", 2)
+    for index = 1, 6 do
+        local y = 33 + (index - 1) * 21
+        local mine, low = o.mine and index == 2, o.low and index > 4
+        if mine then
+            Rect(6, y - 1, 272, 18, "lit", 2)
+        end
+        Rect(12, y + 4, 36 + index * 7 % 12, 3, mine and "litfill" or "line", 4)
+        Rect(12, y + 10, 26, 2, "line", 4)
+        for slot = 0, 8 do
+            Rect(68 + slot * 18 + math.floor(slot / 3) * 6, y + 3, 15, 10, "raised", 4)
+        end
+        Rect(248, y + 6, 24, 3, "line", 4)
+        if low then
+            Rect(10, y + 7, 262, 1.5, "litfill", 6)
+        end
+    end
+end
+
 -- The minimap popup: the addon's name, this week's slots, the click list.
 local POPUP_W = 136
 
@@ -395,9 +453,15 @@ local function Popup(o)
     Rect(10, 84, 1.5, 14, o.accent and "litfill" or "line", 4)
     Rect(16, 87, 62, 3, o.text and "litfill" or "line", 4)
     Rect(16, 93, 92, 2, "line", 4)
-    for line = 0, 3 do
-        Rect(10, 104 + line * 9, 54, 3, o.text and "litfill" or "line", 3)
-        Rect(POPUP_W - 38, 104 + line * 9, 28, 3, "line", 3)
+    local below = o.alts and 1 or 0
+    if o.alts then
+        Rect(6, 102, POPUP_W - 12, 9, "lit", 2)
+        Rect(10, 105, 18, 3, "litfill", 4)
+        Rect(POPUP_W - 66, 105, 56, 3, "litfill", 4)
+    end
+    for line = 0, 3 - below do
+        Rect(10, 104 + (line + below) * 9 + below * 2, 54, 3, o.text and "litfill" or "line", 3)
+        Rect(POPUP_W - 38, 104 + (line + below) * 9 + below * 2, 28, 3, "line", 3)
     end
 end
 
@@ -512,6 +576,28 @@ local SKETCHES = {
             Cursor(150, 163)
         end,
     },
+    changes = {
+        where = function() return L["Great Vault"] end,
+        caption = function() return L["What's new since your last visit: {frames light up} with the count, and {slots unlock}. Each change plays once."] end,
+        draw = function()
+            Window(8, 8, 1, Vault, { done = { ["11"] = true, ["12"] = true, ["21"] = true, ["31"] = true }, slots = { ["22"] = true }, unlocks = "22",
+                counts = { ["13"] = 0.5, ["23"] = 0.5, ["32"] = 0.75, ["33"] = 0.38 } })
+        end,
+    },
+    track = {
+        where = function() return L["Loot table"] end,
+        caption = function() return L["{This character's row} on the loot table's Characters tab."] end,
+        draw = function()
+            Window(8, 8, 1, CharacterList, { mine = true })
+        end,
+    },
+    maxlevel = {
+        where = function() return L["Loot table"] end,
+        caption = function() return L["Characters {below the maximum level} are neither listed nor counted."] end,
+        draw = function()
+            Window(8, 8, 1, CharacterList, { low = true })
+        end,
+    },
     bis = {
         where = function() return L["Great Vault and loot table"] end,
         caption = function() return L["{Item colors} in the reels and the loot table's {Tier column}."] end,
@@ -595,6 +681,22 @@ local SKETCHES = {
         draw = function()
             Minimap({}, 232, 92)
             Window(30, 26, 1, Popup, { next = true })
+        end,
+    },
+    alts = {
+        where = function() return L["Minimap popup"] end,
+        caption = function() return L["{One line} in the popup when your other characters have rewards waiting."] end,
+        draw = function()
+            Minimap({}, 232, 92)
+            Window(30, 26, 1, Popup, { alts = true })
+        end,
+    },
+    turn = {
+        where = function() return L["Minimap"] end,
+        caption = function() return L["The handle {turns once} when a slot of the vault unlocks."] end,
+        draw = function()
+            local bx, by = Minimap({ lit = true })
+            Circling(bx, by, 17, hl)
         end,
     },
     lock = {
@@ -898,14 +1000,14 @@ function Preview.Attach(frame, key, title, hideOnClick)
             Rested(self, mine)
         end))
     end))
-    frame:HookScript("OnLeave", Preview.Hide)
-    frame:HookScript("OnHide", Preview.Hide)
+    Utils.AddScript(frame, "OnLeave", Preview.Hide)
+    Utils.AddScript(frame, "OnHide", Preview.Hide)
     if hideOnClick then
-        frame:HookScript("OnMouseDown", Preview.Hide)
+        Utils.AddScript(frame, "OnMouseDown", Preview.Hide)
     elseif frame:GetObjectType() == "Slider" then
         -- a slider's value is set while it's dragged: drawn again once it's let go
-        frame:HookScript("OnMouseUp", Redraw)
+        Utils.AddScript(frame, "OnMouseUp", Redraw)
     else
-        frame:HookScript("OnClick", Redraw)
+        Utils.AddScript(frame, "OnClick", Redraw)
     end
 end

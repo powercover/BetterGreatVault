@@ -126,7 +126,11 @@ function Tooltip.ShowStandalone(activityFrame)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT", 8, -8)
     GameTooltip:ClearLines()
 
-    local ok, err = pcall(Tooltip.Write, slot)
+    local ok, err = pcall(Tooltip.Write, slot, function()
+        if GameTooltip:IsShown() and GameTooltip:GetOwner() == owner and activityFrame.bgvSlot == slot then
+            Tooltip.ShowStandalone(activityFrame)
+        end
+    end)
     if not ok then
         Utils.NoteError("slot tooltip", err)
         GameTooltip:ClearLines()
@@ -136,7 +140,8 @@ function Tooltip.ShowStandalone(activityFrame)
     end
 end
 
-function Tooltip.Write(slot)
+-- `onReady`: called when a level still loading, left out of the text until then, is in.
+function Tooltip.Write(slot, onReady)
     AddBlank()
     AddHeader(string.format(L["Great Vault — %s"], slot.category or L["Reward"]))
     AddBlank()
@@ -186,21 +191,22 @@ function Tooltip.Write(slot)
         end
     end
 
-    if type(slot.upgrade) == "table" and (slot.upgrade.nextLevel or slot.upgrade.itemLevel) then
+    local upgrade = BGV.GreatVault.Upgrade(slot, onReady)
+    if type(upgrade) == "table" and (upgrade.nextLevel or upgrade.itemLevel) then
         AddBlank()
         AddHeader(L["Higher Reward"])
-        if Utils.SameType(slot.type, Utils.ThresholdType("Activities")) and Utils.IsUsableNumber(slot.upgrade.nextLevel) then
-            AddBody(string.format(L["Next key level: +%d"], slot.upgrade.nextLevel))
-        elseif Utils.SameType(slot.type, Utils.ThresholdType("World")) and Utils.IsUsableNumber(slot.upgrade.nextLevel) then
-            AddBody(string.format(L["Next tier: %d"], slot.upgrade.nextLevel))
-        elseif Utils.IsUsableNumber(slot.upgrade.nextLevel) then
-            local difficultyName = Utils.DifficultyName(slot.upgrade.nextLevel)
+        if Utils.SameType(slot.type, Utils.ThresholdType("Activities")) and Utils.IsUsableNumber(upgrade.nextLevel) then
+            AddBody(string.format(L["Next key level: +%d"], upgrade.nextLevel))
+        elseif Utils.SameType(slot.type, Utils.ThresholdType("World")) and Utils.IsUsableNumber(upgrade.nextLevel) then
+            AddBody(string.format(L["Next tier: %d"], upgrade.nextLevel))
+        elseif Utils.IsUsableNumber(upgrade.nextLevel) then
+            local difficultyName = Utils.DifficultyName(upgrade.nextLevel)
             if difficultyName then
                 AddBody(string.format(L["Next difficulty: %s"], difficultyName))
             end
         end
-        if Utils.IsUsableNumber(slot.upgrade.itemLevel) then
-            AddBody(string.format(L["Item level: %d"], slot.upgrade.itemLevel))
+        if Utils.IsUsableNumber(upgrade.itemLevel) then
+            AddBody(string.format(L["Item level: %d"], upgrade.itemLevel))
         end
     end
 

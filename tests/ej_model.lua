@@ -537,6 +537,20 @@ function GetTime()
     return M.clock
 end
 
+-- The server's clock: the vault's week ends `resetIn` seconds after the test began.
+M.server = { start = 1797000000, resetIn = 200000 }
+
+function GetServerTime()
+    return M.server.start + math.floor(M.clock)
+end
+time = GetServerTime
+
+C_DateAndTime = {
+    GetSecondsUntilWeeklyReset = function()
+        return M.server.start + M.server.resetIn - GetServerTime()
+    end,
+}
+
 function debugprofilestop()
     return M.clock * 1000 + M.cpuMs
 end
@@ -620,7 +634,7 @@ function M.Step(dt)
 
     RunDue(true)
     for _, frame in ipairs(M.frames) do
-        if frame.__shown and frame.__scripts.OnUpdate then
+        if frame.__scripts.OnUpdate and frame:IsVisible() then
             M.RunScript(frame, "OnUpdate", dt)
         end
     end
@@ -652,7 +666,8 @@ end
 
 local DIFF = {
     DungeonNormal = 1, DungeonHeroic = 2, DungeonMythic = 23, DungeonChallenge = 8, DungeonTimewalker = 24,
-    RaidLFR = 7, Raid10Normal = 3, Raid10Heroic = 5, Raid25Normal = 4, Raid25Heroic = 6, RaidWorld = 172,
+    RaidLFR = 7, Raid10Normal = 3, Raid10Heroic = 5, Raid25Normal = 4, Raid25Heroic = 6,
+    RaidWorld = 250, RaidMythicFlexible = 233,
     PrimaryRaidLFR = 17, PrimaryRaidNormal = 14, PrimaryRaidHeroic = 15, PrimaryRaidMythic = 16,
     RaidTimewalker = 33, Raid40 = 9,
 }
@@ -669,11 +684,33 @@ local function IsEJDifficulty(difficultyID)
     return Contains(EJ_DIFFICULTIES, difficultyID)
 end
 
+-- The newer raid difficulties behave as an older one, their base (Blizzard_EncounterJournal.lua,
+-- EJ_DIFFICULTIES): the flexible Mythic of lairs and one-boss raids is Mythic, World is Raid Finder.
+-- The journal works in base difficulties: one is valid for an instance that has it or a newer one
+-- behaving as it, and only InstanceHasDifficultyID tells those apart.
+local BASE_DIFFICULTY = { [DIFF.RaidMythicFlexible] = DIFF.PrimaryRaidMythic, [DIFF.RaidWorld] = DIFF.PrimaryRaidLFR }
+
+local function BaseDifficulty(difficultyID)
+    return BASE_DIFFICULTY[difficultyID] or difficultyID
+end
+GetBaseDifficultyID = BaseDifficulty
+
+local function HasDifficulty(set, difficultyID)
+    local base = BaseDifficulty(difficultyID)
+    for id in pairs(set) do
+        if BaseDifficulty(id) == base then
+            return true
+        end
+    end
+    return false
+end
+
 DifficultyUtil = {
     ID = DIFF,
     GetDifficultyName = function(difficultyID)
         local names = { [1] = "Normal", [2] = "Heroic", [23] = "Mythic", [8] = "Mythic Keystone",
-            [17] = "Raid Finder", [14] = "Normal", [15] = "Heroic", [16] = "Mythic" }
+            [17] = "Raid Finder", [14] = "Normal", [15] = "Heroic", [16] = "Mythic",
+            [233] = "Mythic (Flexible Raiding)", [250] = "World" }
         return names[difficultyID]
     end,
 }
@@ -984,6 +1021,24 @@ function M.Build()
     }
 end
 
+-- A lair: one boss, at Normal, Heroic, flexible Mythic and World (The Tidebound Grotto; a one-boss
+-- raid such as Kith'ix's has Raid Finder instead of World). Its kills count for the vault's raid row, at
+-- `bestDifficulty` (0: not killed) as the game gives it. Added after M.Build.
+M.lairs = {}
+
+function M.AddLair(id, name, diffs, bestDifficulty)
+    local lair = NewInstance({
+        id = id, name = name, isRaid = true, tiers = { M.EXPANSION_TIER, M.SEASON_TIER }, diffs = diffs,
+        gameMapID = 4000 + id, uiMapID = 6000 + id,
+    })
+    local boss = NewBoss(lair, 7000 + id, 9000 + id, name .. " Boss")
+    Drop(boss, NewItem({ equip = "INVTYPE_FINGER", name = name .. " Band" }))
+    Drop(boss, NewItem({ equip = "INVTYPE_CHEST", armor = "leather", specs = SPECS.INT_LEATHER, name = name .. " Int Leather" }))
+    Drop(boss, NewItem({ equip = "INVTYPE_NECK", diffs = { DIFF.RaidMythicFlexible }, name = name .. " Mythic Choker" }))
+    M.lairs[#M.lairs + 1] = { id = id, bestDifficulty = bestDifficulty or 0 }
+    return lair
+end
+
 function M.BossOf(instanceID, index)
     local instance = M.instances[instanceID]
     return instance and instance.bosses[index]
@@ -1058,6 +1113,14 @@ end
 
 function UnitSex()
     return 2
+end
+
+function UnitName()
+    return "Tester"
+end
+
+function GetRealmName()
+    return "Test Realm"
 end
 
 function UnitLevel()
@@ -1256,6 +1319,12 @@ C_WeeklyRewards = {
                 bestDifficulty = M.weekly.raidKills[b] or 0,
                 uiOrder = b,
                 instanceID = raid.gameMapID,
+            }
+        end
+        for _, entry in ipairs(M.lairs) do
+            local lair = M.instances[entry.id]
+            list[#list + 1] = {
+                encounterID = lair.bosses[1], bestDifficulty = entry.bestDifficulty, uiOrder = 1, instanceID = lair.gameMapID,
             }
         end
         return list
@@ -1535,7 +1604,7 @@ end
 M.Usable = Usable
 
 local function Drops(item, difficultyID)
-    return item.diffs == nil or item.diffs[difficultyID] == true
+    return item.diffs == nil or HasDifficulty(item.diffs, difficultyID)
 end
 M.Drops = Drops
 
@@ -1578,10 +1647,10 @@ function M.PeekList()
 end
 
 local function FixDifficulty(instance)
-    if not (M.cfg.fixDifficultyOnSelect and instance and not instance.diffSet[M.ej.difficulty]) then
+    if not (M.cfg.fixDifficultyOnSelect and instance and not HasDifficulty(instance.diffSet, M.ej.difficulty)) then
         return
     end
-    M.ej.difficulty = instance.diffs[1]
+    M.ej.difficulty = BaseDifficulty(instance.diffs[1])
     if M.cfg.fireOnDifficultyFix then
         M.Fire("EJ_DIFFICULTY_UPDATE", M.ej.difficulty)
         M.Fire("EJ_LOOT_DATA_RECIEVED")
@@ -1735,18 +1804,19 @@ end
 function EJ_IsValidInstanceDifficulty(difficultyID)
     Api("EJ_IsValidInstanceDifficulty")
     local instance = Selected()
-    return instance ~= nil and instance.diffSet[difficultyID] == true
+    return instance ~= nil and HasDifficulty(instance.diffSet, difficultyID)
 end
 
 function EJ_SetDifficulty(difficultyID)
     Api("EJ_SetDifficulty", "difficulty")
     local instance = Selected()
-    if instance and not instance.diffSet[difficultyID] then
+    if instance and not HasDifficulty(instance.diffSet, difficultyID) then
         return
     end
     if not instance and not IsEJDifficulty(difficultyID) then
         return
     end
+    difficultyID = BaseDifficulty(difficultyID)
     if M.ej.difficulty == difficultyID and not M.cfg.fireWhenUnchanged then
         return
     end
@@ -1915,9 +1985,7 @@ function C_EncounterJournal.InstanceHasDifficultyID(difficultyID)
     return instance ~= nil and instance.diffSet[difficultyID] == true
 end
 
-function C_EncounterJournal.GetBaseDifficultyID(difficultyID)
-    return difficultyID
-end
+C_EncounterJournal.GetBaseDifficultyID = BaseDifficulty
 
 function C_EncounterJournal.InstanceHasLoot()
     Api("InstanceHasLoot")

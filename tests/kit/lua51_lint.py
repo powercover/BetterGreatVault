@@ -26,7 +26,7 @@ BASELINE = os.path.join(HERE, "lua51_globals.txt")
 
 # Globals the addon is meant to create: saved variables, key bindings, slash commands.
 ALLOWED_WRITES_PREFIXES = ("BINDING_", "SLASH_")
-ALLOWED_WRITES = {"BetterGreatVaultDB", "BetterGreatVaultCharDB", "BetterGreatVault_OnBinding",
+ALLOWED_WRITES = {"BetterGreatVaultDB", "BetterGreatVaultCharDB", "BetterGreatVaultAccountDB", "BetterGreatVault_OnBinding",
                   "BetterGreatVault_OnAddonCompartmentClick", "BetterGreatVault_OnAddonCompartmentEnter",
                   "BetterGreatVault_OnAddonCompartmentLeave"}
 

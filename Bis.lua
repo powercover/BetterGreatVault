@@ -2,7 +2,7 @@ local _, BGV = ...
 
 BGV.Bis = {}
 
--- Wowhead Midnight Season 2 Best in Slot guides, Patch 12.1.5.
+-- Wowhead Midnight Season 2 Best in Slot guides, Patch 12.1.7.
 -- S is overall BiS (every tab of the guide's BiS table, and the items it says to catalyze).
 -- Trinket letters are the guide's tier list (A+ counts as A, F is left out).
 -- Raid and Mythic+ highlights are A, and items named in the crafting sections are B, unless a
@@ -11,8 +11,9 @@ BGV.Bis = {}
 -- the class set are S, and the set piece itself, as it drops, is A. A set piece the guide wears
 -- as it drops stays S. Every set piece is in its class's lists, so the class always shows its set.
 
--- The game version the guides were read for, shown in the settings next to the tiers option.
-BGV.Bis.SOURCE = { patch = "12.1.5", build = "70448" }
+-- The game version the guides were read for, shown in the settings next to the tiers option,
+-- and the season they're for (C_MythicPlus.GetCurrentSeason): in another, no tiers show.
+BGV.Bis.SOURCE = { patch = "12.1.7", build = "71586", season = 18 }
 
 local tiers = {
     [62] = {
@@ -197,7 +198,7 @@ local tiers = {
         [250215] = "A",
         [250248] = "B",
         [250254] = "C",
-        [250255] = "B",
+        [250255] = "A",
         [251138] = "S",
         [251150] = "A",
         [251792] = "B",
@@ -743,24 +744,25 @@ local tiers = {
         [158367] = "D",
         [193757] = "D",
         [193762] = "C",
+        [237828] = "S",
         [237834] = "S",
         [237839] = "B",
+        [240167] = "B",
         [240908] = "B",
         [250228] = "C",
         [250229] = "D",
         [250238] = "B",
         [250259] = "B",
-        [251136] = "A",
+        [251136] = "S",
         [251218] = "A",
         [251490] = "B",
-        [251513] = "S",
+        [251513] = "B",
         [252258] = "A",
         [268202] = "S",
         [268209] = "S",
         [268220] = "S",
         [268222] = "S",
         [268226] = "S",
-        [268245] = "S",
         [268253] = "S",
         [268259] = "S",
         [268265] = "S",
@@ -1442,13 +1444,16 @@ local tiers = {
         [193757] = "B",
         [239031] = "S",
         [239648] = "S",
-        [239649] = "S",
+        [239649] = "B",
         [240166] = "B",
+        [240167] = "B",
+        [245769] = "S",
         [245770] = "B",
         [250214] = "A",
         [250215] = "A",
         [250224] = "B",
         [250259] = "A",
+        [251222] = "S",
         [251786] = "D",
         [251792] = "C",
         [268243] = "S",
@@ -1463,14 +1468,15 @@ local tiers = {
         [270170] = "A",
         [271092] = "S",
         [271544] = "S",
-        [271545] = "S",
+        [271545] = "A",
         [271546] = "A",
         [271547] = "S",
         [271549] = "S",
         [271874] = "S",
+        [273059] = "B",
         [273060] = "B",
         [273649] = "S",
-        [273779] = "S",
+        [273779] = "A",
         [273785] = "S",
         [273786] = "S",
         [273794] = "C",
@@ -1481,6 +1487,7 @@ local tiers = {
         [274497] = "D",
         [281029] = "S",
         [281215] = "S",
+        [281235] = "S",
     },
     [266] = {
         [158366] = "A",
@@ -1537,7 +1544,6 @@ local tiers = {
         [239649] = "S",
         [240166] = "B",
         [245770] = "B",
-        [245875] = "B",
         [250214] = "B",
         [250215] = "S",
         [250224] = "B",
@@ -1561,6 +1567,7 @@ local tiers = {
         [271547] = "S",
         [271549] = "S",
         [271874] = "S",
+        [273060] = "B",
         [273649] = "B",
         [273779] = "S",
         [273785] = "S",
@@ -1570,7 +1577,6 @@ local tiers = {
         [274493] = "C",
         [274496] = "D",
         [274497] = "D",
-        [280835] = "S",
         [281029] = "S",
         [281215] = "S",
         [281235] = "S",
@@ -2091,8 +2097,24 @@ local tiers = {
 
 -- specID can be passed in by callers that already resolved it (e.g. once per reel
 -- repaint instead of once per cell) to avoid redundant GetLootSpecialization calls.
+-- Whether the list is this season's (SOURCE.season): in another, its letters would be last
+-- season's, so none show until the list is read again. Asked for every item, so the answer is kept
+-- for a second.
+local seasonAnswer, seasonAskedAt
+function BGV.Bis.ForThisSeason()
+    local now = type(GetTime) == "function" and GetTime() or nil
+    if seasonAnswer == nil or not now or not seasonAskedAt or now - seasonAskedAt >= 1 then
+        local rewards = BGV.Rewards
+        local season = rewards and type(rewards.CurrentSeason) == "function" and rewards.CurrentSeason() or nil
+        -- not known (no game version to go by): the list stands
+        seasonAnswer = not season or season == BGV.Bis.SOURCE.season
+        seasonAskedAt = now
+    end
+    return seasonAnswer
+end
+
 function BGV.Bis.Tier(itemID, specID)
-    if type(itemID) ~= "number" then
+    if type(itemID) ~= "number" or not BGV.Bis.ForThisSeason() then
         return nil
     end
     specID = specID or BGV.Utils.LootSpecID()

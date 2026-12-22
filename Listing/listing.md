@@ -14,23 +14,15 @@ both: [description.md](description.md). Nothing in this folder ships with the ad
 | Description | [description.md](description.md), as Markdown |
 | Logo | [logo.png](logo.png) (1024 x 1024; CurseForge asks for a 400 x 400 PNG and scales larger ones down). A GIF logo isn't in either site's rules: submit the PNG, keep the GIF for the description |
 | License | All Rights Reserved |
-| Game | World of Warcraft, Retail only (12.1.0 and 12.1.5, Midnight) |
+| Game | World of Warcraft, Retail only (12.1 and 12.2, Midnight) |
 | Main category (CurseForge) | Miscellaneous |
 | More categories (CurseForge) | Boss Encounters (raid and dungeon loot), Tooltip, Map & Minimap |
 | Categories (Wago) | The same ones, or the closest Wago offers |
-| Source code link | `https://github.com/powercover/BetterGreatVault`, only once the repository is public |
-| Issues link | `https://github.com/powercover/BetterGreatVault/issues`, only once the repository is public |
+| Source code link | `https://github.com/powercover/BetterGreatVault` |
+| Issues link | `https://github.com/powercover/BetterGreatVault/issues` |
 | Donation link | none (your call; keep it out of the addon itself) |
 
-## The repository is private
-
-GitHub answers 404 to anyone else, so before publishing decide one way or the other:
-
-- **Make it public.** The license stays All Rights Reserved: people can read the code, not reuse
-  it. Then the issue link, the source link and GitHub releases all work for players.
-- **Keep it private.** Leave the source and issue links empty, and change the last line of
-  description.md to ask for feedback in the page's comments instead. GitHub releases would then
-  only be for you.
+The repository is public under All Rights Reserved: people can read the code, not reuse it.
 
 ## Images
 
@@ -42,7 +34,7 @@ place of its placeholder. All of them are 2560 x 1440 except the emblem.
 | `IMAGE_EMBLEM` | [emblem.gif](emblem.gif): the settings page's spinning emblem, one 6.2 s loop. [emblem.webp](emblem.webp) is the same loop in full color at half the size, but not for CurseForge: its moderation page warns of a bug with WebP images |
 | `IMAGE_COMPARE` | [compare.png](compare.png): Blizzard's vault next to the same vault with the addon, and the same slot of each up close |
 | `IMAGE_REVEAL` | [reveal.png](reveal.png): reward day |
-| `IMAGE_OPENINGS` | [openings.png](openings.png): all 43 opening styles at their signature moment, by class and specialization |
+| `IMAGE_OPENINGS` | [openings.png](openings.png): all 46 opening styles at their signature moment, by class and specialization |
 | `IMAGE_LOOT_TABLE` | [loot-table.png](loot-table.png): the loot table |
 | `IMAGE_DATABASE` | [database.png](database.png): the loot database |
 | `IMAGE_MINIMAP` | [minimap.png](minimap.png): the minimap button's popup |
@@ -70,6 +62,11 @@ or `/console screenshotFormat tga` for lossless shots.
 4. **The loot table** (`loot-table`). Left-click an unlocked slot.
 5. **The loot database** (`loot-database`). Shift + middle-click the minimap button.
 6. **The minimap popup** (`minimap-popup`). Point at the minimap button.
+7. **Your characters** (`characters`). The loot table's Characters tab, in a week with a few of them
+   played. Their names and realms show: pick what you want seen, or crop.
+
+Since 1.2.0 the loot table and database (their names now stand side by side in the title bar), the
+popup (next step, alts) and the settings page look different from the shots of 1.1.
 
 ## CurseForge
 

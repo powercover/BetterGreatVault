@@ -79,7 +79,7 @@ step = GV.NextStep(raid)
 check(step and step.slot.index == 3 and step.need == 2, "raid: two each way; the unlock wins: " .. Text(step))
 raid[3] = nil
 step = GV.NextStep(raid)
-check(Text(step) == "Mythic or higher x2 | Raids, slot 1, rises to 298 item level", "raid: two each; the higher item level wins: " .. Text(step))
+check(Text(step) == "Mythic x2 | Raids, slot 1, rises to 298 item level", "raid: two each; the higher item level wins: " .. Text(step))
 bosses[3].difficultyID = 15
 step = GV.NextStep(raid)
 check(step and step.slot.index == 2 and step.need == 1 and Text(step):find("^Heroic or higher x1"), "raid: one more Heroic boss raises slot 2: " .. Text(step))

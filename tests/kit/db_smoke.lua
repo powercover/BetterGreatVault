@@ -176,4 +176,68 @@ check(ej.class == before[1] and ej.spec == before[2], "journal restored after th
 check(not R.IsScanning(), "scan closed")
 check(BetterGreatVaultDB.rewardData and BetterGreatVaultDB.rewardData.tiers.mplus == 256, "tiers remembered for the season")
 R.ClearDatabase()
+
+-- Season 3 (19): its raid numbers (Myth 6/6 380, 389 from the last two bosses), its own activity
+-- tiers before this character has a slot of that kind, and no world loot (WorldLoot.lua is Season 2's)
+local season = 19
+C_MythicPlus.GetCurrentSeason = function() return season end
+local tiersBefore = {}
+for index, activity in ipairs(ACTIVITIES) do tiersBefore[index] = activity.activityTierID; activity.activityTierID = 0 end
+STEPS[276] = { { 4, 353 }, { 10, 363 } }
+STEPS[273] = { { 2, 327 }, { 8, 350 } }
+local mythic = R.DatabaseLevels("raid")[4]
+check(mythic.itemLevel == 380 and mythic.ceiling == 389, "Season 3 raid Mythic: 380/389: " .. tostring(mythic.itemLevel) .. "/" .. tostring(mythic.ceiling))
+check(R.DatabaseLevels("mplus")[9].itemLevel == 363, "Season 3 +10 from its own tier (276): " .. tostring(R.DatabaseLevels("mplus")[9].itemLevel))
+check(R.DatabaseLevels("world")[8].itemLevel == 350, "Season 3 world tier 8 from its own tier (273): " .. tostring(R.DatabaseLevels("world")[8].itemLevel))
+check(Items("world", 3, 8, 0) == "", "Season 3: no world loot listed from Season 2's lists: " .. Items("world", 3, 8, 0))
+text = Items("raid", 16, 8, 0)
+check(text:find("9042@389") and text:find("9012@380"), "Season 3 raid Mythic items at 380, the last two bosses' at 389: " .. text)
+R.ClearDatabase()
+-- the game naming no season (early in a login), on a character that saw none: the season of the
+-- game version
+season = 0
+BetterGreatVaultDB.rewardData = nil
+local realBuild = GetBuildInfo
+GetBuildInfo = function() return "12.2.0", "71569", "Feb 16 2027", 120200 end
+mythic = R.DatabaseLevels("raid")[4]
+check(mythic.itemLevel == 380, "season not known yet, 12.2: Season 3's numbers: " .. tostring(mythic.itemLevel))
+R.ClearDatabase()
+-- 12.2 before its season starts, no season running (0, or -1): the vault still holds Season 2's
+-- rewards, and this character saw Season 2 last. Its numbers, world loot and tiers stay until the
+-- game says 19.
+season = 18
+R.CurrentSeason()
+check(BetterGreatVaultDB.rewardData.season == 18, "the season is noted on the character")
+for _, none in ipairs({ 0, -1 }) do
+  season = none
+  mythic = R.DatabaseLevels("raid")[4]
+  check(R.CurrentSeason() == 18, "between seasons (" .. none .. "): still Season 2: " .. tostring(R.CurrentSeason()))
+  check(mythic.itemLevel == 334 and mythic.ceiling == 344, "between seasons: Season 2's raid numbers: " .. tostring(mythic.itemLevel))
+  check(Items("world", 3, 8, 0) == "112@285 113@285", "between seasons: Season 2's world loot")
+  R.ClearDatabase()
+end
+season = 19
+check(R.CurrentSeason() == 19 and BetterGreatVaultDB.rewardData.season == 19, "Season 3 starts: noted")
+mythic = R.DatabaseLevels("raid")[4]
+check(mythic.itemLevel == 380 and Items("world", 3, 8, 0) == "", "Season 3 starts: its numbers, no Season 2 world loot")
+R.ClearDatabase()
+season = 0
+BetterGreatVaultDB.rewardData = nil
+GetBuildInfo = function() return "12.1.7", "71586", "Dec 1 2026", 120107 end
+mythic = R.DatabaseLevels("raid")[4]
+check(mythic.itemLevel == 334 and mythic.ceiling == 344, "season not known yet, 12.1: Season 2's numbers: " .. tostring(mythic.itemLevel))
+check(Items("world", 3, 8, 0) == "112@285 113@285", "season not known yet, 12.1: Season 2's world loot")
+R.ClearDatabase()
+-- a season the addon doesn't list: no Mythic rule (the level is unknown until the vault shows
+-- one), and no world loot
+season = 20
+mythic = R.DatabaseLevels("raid")[4]
+check(mythic.itemLevel == nil and mythic.ceiling == nil, "an unlisted season: raid Mythic unknown, no ceiling")
+check(Items("world", 3, 8, 0) == "", "an unlisted season: no world loot")
+R.ClearDatabase()
+GetBuildInfo = realBuild
+-- back to Season 2 for the checks that follow (ui_smoke runs on these mocks)
+season = 18
+for index, activity in ipairs(ACTIVITIES) do activity.activityTierID = tiersBefore[index] end
+BetterGreatVaultDB.rewardData = nil
 print(fails == 0 and "database smoke checks passed" or (fails .. " failed"))

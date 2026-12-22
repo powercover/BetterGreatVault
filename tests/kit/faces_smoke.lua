@@ -101,7 +101,7 @@ local TIERS = {}
 BGV.Bis = { Tier = function(itemID) return TIERS[itemID] end }
 local progressWeek = true
 BGV.Rewards = { PossibleIcons = function() return {}, false end, ShowingWeeklyProgress = function() return progressWeek end }
-for _, path in ipairs({ "Case.lua", "CaseStyles.lua", FACES_PATH or "Faces.lua" }) do assert(loadfile(path))("BetterGreatVault", BGV) end
+for _, path in ipairs({ "Case.lua", "CaseStyles.lua", "CaseExtras.lua", FACES_PATH or "Faces.lua" }) do assert(loadfile(path))("BetterGreatVault", BGV) end
 local Case, Faces = BGV.Case, BGV.Faces
 local caseDriver = UIParent.children[#UIParent.children]
 

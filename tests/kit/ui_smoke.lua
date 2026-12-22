@@ -26,7 +26,14 @@ local function Widget(kind)
     if k == "HookScript" then return function(self, name, fn)
       local old = self.scripts[name]
       self.scripts[name] = function(...) if old then old(...) end fn(...) end end end
-    if k == "CreateTexture" or k == "CreateMaskTexture" then return function(self) return Widget(k) end end
+    -- textures are kept too (a frame's `textures`), with the file each was given
+    if k == "CreateTexture" or k == "CreateMaskTexture" then return function(self)
+      local t = Widget(k)
+      local list = rawget(self, "textures") or {}
+      rawset(self, "textures", list)
+      list[#list + 1] = t
+      return t end end
+    if k == "SetTexture" then return function(self, file) self.file = file end end
     -- font strings are kept (FontStrings) so a test can find text that isn't a frame's child
     if k == "CreateFontString" then return function(self)
       local f = Widget(k); FontStrings = FontStrings or {}; FontStrings[#FontStrings + 1] = f; return f end end
@@ -47,7 +54,7 @@ local function Widget(kind)
     if k == "SetEnabled" then return function(self, v) self.enabled = v end end
     if k == "SetVertexColor" then return function(self, r, g, b, a) self.color = { r, g, b, a } end end
     if k == "SetTextColor" then return function(self, r, g, b) self.textColor = { r, g, b } end end
-    if k == "SetPoint" then return function(self, point, rel, relPoint, x, y) self.top = y; self.point = point end end
+    if k == "SetPoint" then return function(self, point, rel, relPoint, x, y) self.top = y; self.left = x; self.point = point end end
     if k == "SetFontString" then return function(self, fs) self.fontString = fs end end
     if k == "GetFontString" then return function(self) return self.fontString end end
     if k == "CreateAnimationGroup" or k == "CreateAnimation" then return function()
@@ -155,7 +162,7 @@ blizzardOriginals.RegisterGameMenuEscHandler = RegisterGameMenuEscHandler
 local itemPostCalls = {}
 TooltipDataProcessor = { AddTooltipPostCall = function(kind, fn) if kind == "Item" then itemPostCalls[#itemPostCalls + 1] = fn end end }
 Enum.TooltipDataType = { Item = "Item" }
-for _, f in ipairs({ "Case.lua", "CaseStyles.lua", "ItemLinks.lua", "LootTable.lua" }) do assert(loadfile(f))("BetterGreatVault", BGV) end
+for _, f in ipairs({ "Case.lua", "CaseStyles.lua", "CaseExtras.lua", "ItemLinks.lua", "CharacterPage.lua", "LootTable.lua" }) do assert(loadfile(f))("BetterGreatVault", BGV) end
 local LT = BGV.LootTable
 -- Best-in-Slot tiers for the checks below, and the game version the list was read for
 BGV.Bis = { SOURCE = { patch = "12.1.5", build = "70448" }, Tier = function(itemID, specID)
@@ -454,6 +461,97 @@ do
   ucheck(loot.shown and paints > 0 and paints <= 12, "reopened: each row painted once, got " .. paints)
   for _, r in ipairs(s.children[1].children) do r.icon.SetTexture = nil end
 end
+-- The rows slide in when the window opens or lists something else: from the left, out of nothing, one after
+-- another, all in place within half a second, and nothing runs after that. Not for a filter, not while
+-- scrolling, and not with the animations off.
+do
+  local s = scrollFrameOf(loot)
+  local function Driver()
+    for _, c in ipairs(loot.children) do if c.kind == "Frame" and c.scripts.OnUpdate then return c end end
+  end
+  local function Shown()
+    local list = {}
+    for _, r in ipairs(s.children[1].children) do if r.shown then list[#list + 1] = r end end
+    table.sort(list, function(a, b) return (a.top or 0) > (b.top or 0) end)
+    return list
+  end
+  local function Away()
+    local count, ordered, last = 0, true, 2
+    for _, r in ipairs(Shown()) do
+      if r:GetAlpha() < 1 or r.left ~= 4 then count = count + 1 end
+      if r:GetAlpha() > last then ordered = false end
+      last = r:GetAlpha()
+    end
+    return count, ordered
+  end
+  local function Play()
+    local frames, ordered = 0, true
+    while Driver() and frames < 300 do
+      local d = Driver()
+      d.scripts.OnUpdate(d, 1 / 60)
+      frames = frames + 1
+      ordered = ordered and select(2, Away())
+    end
+    return frames, ordered
+  end
+  Play()
+  ucheck(Away() == 0 and not Driver(), "at rest every row is in place")
+  loot:Hide()
+  LT.ToggleDatabase()
+  local count = #Shown()
+  ucheck(count > 12 and Away() == count, "opened: every row is on its way, " .. Away() .. " of " .. count)
+  local frames, ordered = Play()
+  ucheck(frames > 12 and frames <= 30 and ordered, "one after another, in half a second at most: " .. frames .. " frames")
+  ucheck(Away() == 0, "then all of them in place: " .. Away())
+  -- another list
+  tierRow.scripts.OnClick(tierRow)
+  ucheck(Away() == #Shown(), "a source more: the new list slides in")
+  Play()
+  tierRow.scripts.OnClick(tierRow)
+  -- a redraw half way (a stat came in, the accent changed): the rows go on from where they are
+  for _ = 1, 8 do Driver().scripts.OnUpdate(Driver(), 1 / 60) end
+  local before = {}
+  for _, r in ipairs(Shown()) do before[r.top] = r:GetAlpha() end
+  LT.RefreshStyle()
+  local back, going = 0, 0
+  for _, r in ipairs(Shown()) do
+    if math.abs(r:GetAlpha() - before[r.top]) > 0.001 then back = back + 1 end
+    if r:GetAlpha() < 1 then going = going + 1 end
+  end
+  ucheck(back == 0 and going > 0, "a redraw on the way changes nothing: " .. back .. " of " .. going)
+  Play()
+  ucheck(Away() == 0, "and they arrive")
+  LT.RefreshStyle()
+  ucheck(Away() == 0 and not Driver(), "a redraw at rest slides nothing")
+  -- a filter only leaves rows out
+  LT.SetStatFilter({ "HASTE" })
+  ucheck(#Shown() > 0 and Away() == 0 and not Driver(), "a filter slides nothing")
+  LT.SetStatFilter({})
+  ucheck(Away() == 0 and not Driver(), "nor does taking it away")
+  -- scrolled on the way: everything in place at once, the rows coming into view too
+  loot:Hide()
+  LT.ToggleDatabase()
+  ViewHeight(120)
+  s:SetVerticalScroll(40)
+  ucheck(#Shown() > 0 and Away() == 0, "scrolling puts every row in its place")
+  Play()
+  s:SetVerticalScroll(200)
+  ucheck(Away() == 0 and not Driver(), "and rows scrolled into view don't slide")
+  s:SetVerticalScroll(0)
+  ViewHeight(4000)
+  -- closed on the way, and the animations off
+  loot:Hide()
+  LT.ToggleDatabase()
+  loot:Hide()
+  local left = 0
+  for _, r in ipairs(s.children[1].children) do if r:GetAlpha() < 1 then left = left + 1 end end
+  ucheck(left == 0, "closed on the way: no row keeps a part of it, " .. left)
+  Play()
+  BetterGreatVaultDB.disableAnimations = true
+  LT.ToggleDatabase()
+  ucheck(#Shown() == count and Away() == 0 and not Driver(), "with the animations off the rows are simply there")
+  BetterGreatVaultDB.disableAnimations = nil
+end
 -- Rows sliding under the pointer while the list scrolls get no tooltip; the row under the
 -- pointer gets it once the list has nearly stopped. A row's OnLeave hides only its own tooltip.
 do
@@ -740,6 +838,13 @@ function GetCursorPosition() return 0, 0 end
 local waiting = true
 C_WeeklyRewards.HasAvailableRewards = function() return waiting end
 AnimPlays, AnimStops = 0, 0
+function GetServerTime() return 1797000000 + math.floor(Now) end
+time = GetServerTime
+function UnitGUID() return "Player-1-00000001" end
+function UnitName() return "Tester" end
+function GetRealmName() return "Test Realm" end
+function UnitLevel() return 90 end
+assert(loadfile("Characters.lua"))("BetterGreatVault", BGV)
 assert(loadfile("Minimap.lua"))("BetterGreatVault", BGV)
 BGV.Minimap.Apply()
 local mini = _G.BetterGreatVaultMinimapButton
@@ -756,6 +861,69 @@ for _, c in ipairs(mini.children) do if c.scripts.OnUpdate then for _ = 1, 30 do
 mini.scripts.OnLeave(mini)
 for _, c in ipairs(mini.children) do if c.scripts.OnUpdate then for _ = 1, 30 do if c.scripts.OnUpdate then c.scripts.OnUpdate(c, 0.05) end end end end
 ucheck(AnimPlays == 1, "rewards waiting: the gem pulses (plays " .. tostring(AnimPlays) .. ")")
+
+-- a slot unlocks: the handle makes one whole turn in the glow, a ring of light at its end, and then
+-- nothing runs. It adds to the hover's quarter turn, and a button out of sight doesn't turn.
+do
+  local animator
+  for _, c in ipairs(mini.children) do if c.scripts.OnUpdate then animator = c end end
+  ucheck(animator == nil, "nothing runs at rest")
+  local before = #mini.textures
+  local function Frames(limit)
+    local turned, light, ring, frames = 0, 0, 0, 0
+    for _, c in ipairs(mini.children) do if c.scripts.OnUpdate then animator = c end end
+    while animator and animator.scripts.OnUpdate and frames < limit do
+      animator.scripts.OnUpdate(animator, 1 / 60)
+      frames = frames + 1
+      turned = math.min(turned, math.deg(TurnedTo or 0))
+      light = math.max(light, GlowAlpha or 0)
+      ring = math.max(ring, RingAlpha or 0)
+    end
+    return frames, turned, light, ring
+  end
+  BGV.Minimap.Turn()
+  -- listen to what the layers are told (the ring is made on the first turn)
+  local wheel, glow, ring
+  for _, t in ipairs(mini.textures) do
+    local name = tostring(t.file):match("[^\\]+$")
+    if name == "MinimapWheel" then wheel = t elseif name == "MinimapGlow" then glow = t elseif name == "CaseRing" then ring = t end
+  end
+  ucheck(wheel and glow and ring and #mini.textures == before + 1, "the ring of light is made for the first turn")
+  wheel.SetRotation = function(_, r) TurnedTo = r end
+  glow.SetAlpha = function(self, a) GlowAlpha, self.alpha = a, a end
+  ring.SetAlpha = function(self, a) RingAlpha, self.alpha = a, a end
+  local frames, turned, light, shone = Frames(600)
+  ucheck(frames > 120 and frames < 150, "about 2.3 seconds: " .. frames .. " frames")
+  ucheck(turned < -355 and turned >= -360.001 and math.abs(math.deg(TurnedTo)) % 360 < 0.01, "one whole turn: " .. turned .. ", ends at " .. math.deg(TurnedTo))
+  ucheck(light > 0.8 and GlowAlpha == 0 and shone > 0.8 and RingAlpha == 0, "the glow and the ring come and go: " .. light .. ", " .. shone)
+  -- pointed at while it turns: it ends a quarter turn round, lit, as a hover leaves it
+  BGV.Minimap.Turn()
+  ucheck(#mini.textures == before + 1, "one ring is enough")
+  mini.scripts.OnEnter(mini)
+  frames, turned = Frames(600)
+  ucheck(turned < -440 and math.abs(math.deg(TurnedTo) % 360 - 270) < 0.01 and math.abs(GlowAlpha - 0.6) < 0.001, "with the hover: " .. turned .. ", ends at " .. math.deg(TurnedTo) .. ", glow " .. GlowAlpha)
+  mini.scripts.OnLeave(mini)
+  Frames(600)
+  -- a stutter: the turn waits rather than skips
+  BGV.Minimap.Turn()
+  for _, c in ipairs(mini.children) do if c.scripts.OnUpdate then animator = c end end
+  animator.scripts.OnUpdate(animator, 5)
+  ucheck(animator.scripts.OnUpdate and math.deg(TurnedTo) > -2, "a long frame doesn't skip it: " .. math.deg(TurnedTo))
+  -- hidden half way: it's over
+  Frames(75)
+  mini:Hide()
+  if mini.scripts.OnHide then mini.scripts.OnHide(mini) end
+  ucheck(RingAlpha == 0, "hidden: the ring is put out")
+  BGV.Minimap.Turn()
+  mini:Show()
+  frames = Frames(600)
+  ucheck(frames <= 1 and math.abs(math.deg(TurnedTo)) < 0.01, "out of sight it doesn't turn, now or later: " .. frames)
+  BetterGreatVaultDB.minimapTurn = false
+  BGV.Minimap.Turn()
+  ucheck(Frames(600) == 0, "turned off in the settings")
+  BetterGreatVaultDB.minimapTurn = nil
+  wheel.SetRotation, glow.SetAlpha, ring.SetAlpha = nil, nil, nil
+end
 
 -- the hover popup: the week's slots, the rewards callout, the click actions, in the accent color
 local T = Enum.WeeklyRewardChestThresholdType
@@ -1051,13 +1219,14 @@ do
   function HideUIPanel(f) f:Hide() end
   local vaultOpened = 0
   function WeeklyRewards_Show() vaultOpened = vaultOpened + 1 end
-  BGV.UI = BGV.UI or { RefreshOpenFrame = function() end }
+  BGV.UI = BGV.UI or { RefreshOpenFrame = function() end, PrepareReveal = function() end }
   BGV.GreatVault.GetSnapshot = function() return {} end -- the popup checks above left it failing
   GameFontHighlightSmall = GameFontHighlightSmall or {}
 
   assert(loadfile("SettingsPreview.lua"))("BetterGreatVault", BGV)
   assert(loadfile("Settings.lua"))("BetterGreatVault", BGV)
   assert(loadfile("News.lua"))("BetterGreatVault", BGV)
+  BGV.Changes = BGV.Changes or { Replay = function() return false end } -- Core.lua stops without its files
   assert(loadfile("Core.lua"))("BetterGreatVault", BGV)
   -- the addon's pages as shipped, and one more without an address, to test both kinds of row
   BGV.Settings.LINKS[#BGV.Settings.LINKS + 1] = { name = "Elsewhere" }
@@ -1204,7 +1373,19 @@ do
       frame.scripts.OnLeave(frame)
       count = count + 1
     end
-    ucheck(count == 19, "19 sketches, got " .. count)
+    ucheck(count == 24, "24 sketches, got " .. count)
+    -- each of this version's options has one, named after it
+    for _, option in ipairs({ { "Play what changed", "Great Vault" }, { "Track this character", "Loot table" },
+      { "Only max-level characters", "Loot table" }, { "Alts with rewards", "Minimap popup" }, { "Turn when a slot unlocks", "Minimap" } }) do
+      local row = Row(option[1])
+      ucheck(row ~= nil, "the option " .. option[1] .. " is on the page")
+      if row then
+        Rest(row)
+        ucheck(card.shown and card.title.text == option[1] and card.where.text == option[2],
+          option[1] .. " shows its sketch: " .. tostring(card.title.text) .. " / " .. tostring(card.where.text))
+        row.scripts.OnLeave(row)
+      end
+    end
     local nextRow = Row("Next step")
     Rest(nextRow)
     ucheck(card.shown and card.title.text == "Next step" and card.caption.text:find("in the popup", 1, true) ~= nil,
@@ -1339,6 +1520,30 @@ do
   FindEntry(lastMenu, "Match specialization").setSelected()
   ucheck(BetterGreatVaultDB.vaultStyle == "spec", "back to the specialization's style")
   ucheck(Row("Click a slot for its loot table") and Row("Loot spec button") and Row("Use my spec's color"), "vault and accent options listed")
+  -- this version's options: each on by default, off and on again with a click, and beyond reach while what
+  -- they belong to is off
+  do
+    local turns, turn = 0, BGV.Minimap.Turn
+    BGV.Minimap.Turn = function() turns = turns + 1 end
+    for _, option in ipairs({ { "Play what changed", "playChanges", animated },
+      { "Track this character", "trackCharacter" }, { "Only max-level characters", "onlyMaxLevel" },
+      { "Alts with rewards", "popupAlts", Row("Popup on hover") }, { "Turn when a slot unlocks", "minimapTurn", Row("Show the button") } }) do
+      local row, key, owner = Row(option[1]), option[2], option[3]
+      ucheck(row and row.fill.shown and BetterGreatVaultDB[key] ~= false, option[1] .. ": on by default")
+      row.scripts.OnClick(row)
+      ucheck(BetterGreatVaultDB[key] == false and not row.fill.shown, option[1] .. ": off")
+      row.scripts.OnClick(row)
+      ucheck(BetterGreatVaultDB[key] == true and row.fill.shown, option[1] .. ": on again")
+      if owner then
+        owner.scripts.OnClick(owner)
+        ucheck(row.mouseEnabled == false and row._alpha and row._alpha < 1, option[1] .. " is out of reach without " .. owner.label.text)
+        owner.scripts.OnClick(owner)
+        ucheck(row.mouseEnabled == true and row._alpha == 1, option[1] .. " is back with it")
+      end
+    end
+    ucheck(turns == 1, "ticking the turn shows it, once: " .. turns)
+    BGV.Minimap.Turn = turn
+  end
   local tiers = Row("Best-in-Slot tiers")
   ucheck(tiers and tiers.fill.shown, "Best-in-Slot tiers on by default")
   tiers.scripts.OnClick(tiers)
@@ -1409,6 +1614,10 @@ do
   ucheck(not SettingsPanel.shown and lootWindow.shown, "Loot table: settings closed, table open")
   lootWindow:Hide()
   SettingsPanel:Show()
+  Button("Characters").scripts.OnClick(Button("Characters"))
+  ucheck(not SettingsPanel.shown and lootWindow.shown, "Characters: settings closed, the characters open")
+  lootWindow:Hide()
+  SettingsPanel:Show()
   Button("Great Vault").scripts.OnClick(Button("Great Vault"))
   ucheck(not SettingsPanel.shown and vaultOpened == 1, "Great Vault: settings closed, vault opened")
 
@@ -1441,12 +1650,14 @@ do
   -- the Best-in-Slot tiers option names the patch and build its list was read for, right under
   -- its own note
   do
-    local about, source
+    local about, flash, source
     for n, f in ipairs(FontStrings or {}) do
+      if f.text == "With slot animations on, an S-tier reward lands with a flash, rays and sparks." then flash = n end
       if f.text == "Colors items by their Best-in-Slot tier for your loot spec, from Wowhead's guides, and adds the loot table's Tier column." then about = n end
       if f.text == "List from Wowhead's guides for patch 12.1.5, build 70448." then source = n end
     end
-    ucheck(about and source and source == about + 1, "the BiS list's patch and build under the tiers note (" .. tostring(about) .. ", " .. tostring(source) .. ")")
+    ucheck(about and flash == about + 1 and source == about + 2, "the reward's flash, then the BiS list's patch and build, under the tiers note ("
+      .. tostring(about) .. ", " .. tostring(flash) .. ", " .. tostring(source) .. ")")
   end
 
   -- About
@@ -1603,6 +1814,9 @@ do
     ucheck(drops == 1, "the player's own: the lists read again, once: " .. drops)
     local mapsKnown = BGV.Rewards.MythicMapsKnown
     BGV.Rewards.MythicMapsKnown = function() return true end
+    -- (the season is noted as the addon loads, an event this test doesn't send: noted here instead)
+    core.scripts.OnEvent(core, "CHALLENGE_MODE_MAPS_UPDATE")
+    drops = 1
     core.scripts.OnEvent(core, "CHALLENGE_MODE_MAPS_UPDATE")
     ucheck(drops == 1, "map info again with the season's dungeons known: nothing read again")
     BGV.Rewards.MythicMapsKnown = function() return false end
@@ -1883,7 +2097,7 @@ do
     card.version.scripts.OnLeave(card.version)
     local news = _G.BetterGreatVaultNews
     ucheck(news and news.shown, "clicking the version opens it")
-    ucheck(news and news.title.text == "Settings that show where they apply", "its title: " .. tostring(news and news.title.text))
+    ucheck(news and news.title.text == "The vault plays what changed", "its title: " .. tostring(news and news.title.text))
     local drawn = 0
     for _, preview in ipairs(news.previews) do
       if preview.canvas.bgvSheets and #preview.canvas.bgvSheets > 0 then drawn = drawn + 1 end
@@ -1925,28 +2139,31 @@ end
 -- Best-in-Slot lists name, not a PvP set at a higher item level), first in every list, at the
 -- list's item level (raid Mythic: the normal level, not the last bosses' ceiling)
 do
+  -- set IDs as the game numbers them: Season 2's sets are 2055-2067, Season 3's 2116-2128
   local SETS = {
-    [1] = { { setID = 10, itemLevel = 200, name = "Old Set" }, { setID = 20, itemLevel = 300, name = "Season Set" },
-            { setID = 30, itemLevel = 400, name = "Three Pieces" }, { setID = 50, itemLevel = 500, name = "Arena Set" } },
-    [2] = { { setID = 60, itemLevel = 500, name = "Paladin Arena Set" } },
-    [8] = { { setID = 40, itemLevel = 300, name = "Mage Set" } },
+    [1] = { { setID = 1900, itemLevel = 200, name = "Old Set" }, { setID = 2067, itemLevel = 300, name = "Season Set" },
+            { setID = 2066, itemLevel = 400, name = "Three Pieces" }, { setID = 2050, itemLevel = 500, name = "Arena Set" },
+            { setID = 2128, itemLevel = 600, name = "Season 3 Set" } },
+    [2] = { { setID = 2052, itemLevel = 500, name = "Paladin Arena Set" } },
+    [8] = { { setID = 2060, itemLevel = 300, name = "Mage Set" }, { setID = 2120, itemLevel = 600, name = "Mage Season 3 Set" } },
   }
-  local PIECES = { [10] = 7101, [20] = 7201, [30] = 7301, [40] = 7401, [50] = 7501, [60] = 7601 }
+  local PIECES = { [1900] = 7101, [2067] = 7201, [2066] = 7301, [2060] = 7401, [2050] = 7501, [2052] = 7601,
+                   [2128] = 7701, [2120] = 7801 }
   local SLOTS = { "INVTYPE_HEAD", "INVTYPE_SHOULDER", "INVTYPE_CHEST", "INVTYPE_HAND", "INVTYPE_LEGS" }
   -- as in the game, another class's set comes without its pieces the first time it's read
   local mageRead = false
   C_LootJournal = {
     GetItemSets = function(classID) return SETS[classID] or {} end,
     GetItemSetItems = function(setID)
-      if setID == 40 and not mageRead then mageRead = true; return {} end
+      if setID == 2060 and not mageRead then mageRead = true; return {} end
       local items = {}
-      for index = 1, (setID == 30 and 3 or 5) do items[index] = { itemID = PIECES[setID] + index - 1, icon = 9, invType = index } end
+      for index = 1, (setID == 2066 and 3 or 5) do items[index] = { itemID = PIECES[setID] + index - 1, icon = 9, invType = index } end
       return items
     end,
   }
   local realInstant = GetItemInfoInstant
   GetItemInfoInstant = function(id)
-    if id >= 7100 and id < 7700 then return id, "Armor", "Plate", SLOTS[(id % 100)], 7, 4, 4 end
+    if id >= 7100 and id < 7900 then return id, "Armor", "Plate", SLOTS[(id % 100)], 7, 4, 4 end
     return realInstant(id)
   end
   -- The guides name the season set's pieces (Fury: one S, the rest A; Fire and Frost: one each),
@@ -1976,13 +2193,13 @@ do
   local set = R.DatabaseItems("tier", "raid:16", 1, 0)
   ids, sources, levels = Tier(set)
   ucheck(#ids == 5 and set[1].itemID == 7201 and set[5].itemID == 7205,
-    "the season's full set (the one the BiS lists name, not the Arena set above it): " .. table.concat(ids, ","))
+    "the season's full set (Season 2's, not the Arena set or next season's above it): " .. table.concat(ids, ","))
   ucheck(sources["Warrior"] and levels[334] and not levels[344], "raid Mythic set pieces at 334, not the ceiling, grouped by class")
   local _, setPending = R.DatabaseItems("tier", "mplus:10", 0, 0)
   ucheck(setPending, "a class set whose pieces haven't loaded yet: still loading, not kept as no set")
   ids, sources, levels = Tier(R.DatabaseItems("tier", "mplus:10", 0, 0))
   ucheck(#ids == 10 and sources["Warrior"] and sources["Mage"] and levels[318], "all classes at +10: a group per class: " .. #ids)
-  -- a class whose Best-in-Slot lists name none of its sets' pieces shows no set, not its Arena set
+  -- a class without a set of this season shows no set, not its Arena set
   local realNumClasses, realClassInfo, realSpecInfo = GetNumClasses, GetClassInfo, GetSpecializationInfoForClassID
   GetNumClasses = function() return 3 end
   GetClassInfo = function(i) if i == 3 then return "Paladin", "PALADIN", 2 end return realClassInfo(i) end
@@ -1993,7 +2210,7 @@ do
   end
   ucheck(#BGV.Utils.ClassSpecs(2) == 3, "paladin specs known for the check below")
   ids = Tier(R.DatabaseItems("tier", "mplus:10", 2, 0))
-  ucheck(#ids == 0, "no set named for the class: none shown: " .. #ids)
+  ucheck(#ids == 0, "no set of the season for the class: none shown: " .. #ids)
   GetNumClasses, GetClassInfo, GetSpecializationInfoForClassID = realNumClasses, realClassInfo, realSpecInfo
   local vault = R.ItemsForSlot(vaultSlot)
   ids, sources, levels = Tier(vault)
@@ -2157,6 +2374,24 @@ do
   GameTooltip.GetName, GameTooltip.NumLines = nil, nil
   for index = 1, 4 do _G["GameTooltipTextLeft" .. index] = nil end
   ITEM_SET_BONUS, ITEM_SET_BONUS_GRAY, ITEM_SET_BONUS_NO_VALID_SPEC = nil, nil, nil
+  -- a new season (a weekly reset while logged in): its own set, which no Best-in-Slot list names
+  -- yet, at its own Myth 6/6 (Season 3: 380)
+  local realSeason = C_MythicPlus.GetCurrentSeason
+  C_MythicPlus.GetCurrentSeason = function() return 19 end
+  R.ClearDatabase()
+  set = R.DatabaseItems("tier", "raid:16", 1, 0)
+  ids, sources, levels = Tier(set)
+  ucheck(#ids == 5 and set[1].itemID == 7701 and set[5].itemID == 7705 and levels[380] and not levels[389],
+    "Season 3: the warrior's Season 3 set at 380: " .. table.concat(ids, ","))
+  ids = Tier(R.DatabaseItems("tier", "raid:16", 8, 0))
+  ucheck(#ids == 5 and ids[1] == 7801, "Season 3: the mage's Season 3 set: " .. table.concat(ids, ","))
+  -- a season the addon doesn't list: the set the Best-in-Slot lists name, as before
+  C_MythicPlus.GetCurrentSeason = function() return 20 end
+  R.ClearDatabase()
+  ids = Tier(R.DatabaseItems("tier", "mplus:10", 1, 0))
+  ucheck(#ids == 5 and ids[1] == 7201, "an unlisted season: the set the BiS lists name: " .. table.concat(ids, ","))
+  C_MythicPlus.GetCurrentSeason = realSeason
+  R.ClearDatabase()
   GetItemInfoInstant = realInstant
   BGV.Bis.Tier = realBisTier
 end
@@ -2191,6 +2426,22 @@ do
   ucheck(loot.keyboard == true and loot.propagate == true, "out of combat again: the window takes Escape again")
   loot:Hide()
   InCombatLockdown = nil
+end
+
+-- The real Best-in-Slot list (Bis.lua) is for the season it was read for: in another its letters
+-- would be last season's, so it gives none, and the game version decides while the season isn't known.
+do
+  local real = { Utils = BGV.Utils, Rewards = BGV.Rewards }
+  assert(loadfile("Bis.lua"))("BetterGreatVault", real)
+  local realSeason, season = C_MythicPlus.GetCurrentSeason, real.Bis.SOURCE.season
+  C_MythicPlus.GetCurrentSeason = function() return season end
+  local MAGE_SET_SHOULDER = 271562 -- Season 2's, in every mage list
+  ucheck(real.Bis.ForThisSeason() and real.Bis.Tier(MAGE_SET_SHOULDER, 62) ~= nil, "the list's own season: its letters")
+  season = season + 1
+  Now = Now + 2
+  ucheck(not real.Bis.ForThisSeason() and real.Bis.Tier(MAGE_SET_SHOULDER, 62) == nil, "the next season: no letters from last season's list")
+  C_MythicPlus.GetCurrentSeason = realSeason
+  Now = Now + 2
 end
 
 -- nothing else went wrong out of sight: an error the addon caught and noted (Utils.NoteError) fails

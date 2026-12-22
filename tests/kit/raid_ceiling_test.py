@@ -1,7 +1,8 @@
 """The raid Mythic ceiling against the Encounter Journal model (tests/ej_model.lua): a Mythic raid slot
 whose reward link shows the ceiling (344) lists at the ceiling only the loot of the raid's last two
 bosses that were themselves killed on Mythic; every other boss's loot at the normal cap (334). A
-Raid Finder kill is never a Mythic kill, though its difficulty ID (17) is above Mythic's (16)."""
+Raid Finder kill is never a Mythic kill, though its difficulty ID (17) is above Mythic's (16).
+Season 3 has its own levels (380, 389 for the last two); a season the addon doesn't list, none."""
 import os
 import sys
 from pathlib import Path
@@ -66,8 +67,17 @@ check(all(344 not in levels for levels in got.values()), "no Mythic kill of the 
 got = levels_by_boss([16, 16, 16, 16, 16, 16, 16, 16])
 check(got[7] == [344] and got[8] == [344], "both last bosses killed on Mythic: their loot at 344: %s, %s" % (got[7], got[8]))
 
-# another season: the rule (334, 344 for the last two) stands down; the reward link's level stands
-got = levels_by_boss([16, 16, 16, 16, 16, 16, 17, 16], season=19, link_level=350)
+# Season 3 (19): the same rule at its own levels, 380 and 389 for the last two
+got = levels_by_boss([16, 16, 16, 16, 16, 16, 17, 16], season=19, link_level=389)
+check(got[8] == [389] and got[7] == [380], "Season 3: the last boss's loot at 389, the one killed on Raid Finder at 380: %s" % got)
+check(all(got[b] in ([380], []) for b in range(1, 7)), "Season 3: earlier bosses at 380: %s" % {b: got[b] for b in range(1, 7)})
+
+# Season 3's rule on a Season 2 reward still in the vault (344, below Season 3's 380): it stands
+got = levels_by_boss([16, 16, 16, 16, 16, 16, 17, 16], season=19, link_level=344)
+check(all(levels in ([344], []) for levels in got.values()), "a Season 2 reward under Season 3's rule: 344 for every boss: %s" % got)
+
+# a season the addon doesn't list: the rule stands down; the reward link's level stands
+got = levels_by_boss([16, 16, 16, 16, 16, 16, 17, 16], season=20, link_level=350)
 check(all(levels in ([350], []) for levels in got.values()), "another season: the link's 350 for every boss: %s" % got)
 
 print("raid ceiling checks passed" if fails == 0 else "%d raid ceiling checks failed" % fails)

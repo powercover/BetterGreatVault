@@ -57,6 +57,10 @@ local function PopupNext()
     return not BetterGreatVaultDB or BetterGreatVaultDB.popupNext ~= false
 end
 
+local function PopupAlts()
+    return not BetterGreatVaultDB or BetterGreatVaultDB.popupAlts ~= false
+end
+
 local function LoadVaultUI()
     BGV.Utils.LoadAddon("Blizzard_WeeklyRewards")
 end
@@ -106,10 +110,10 @@ local container = CreateFrame("Frame", nil, UIParent)
 container:SetSize(1, 1)
 container:SetPoint("CENTER", Minimap, "CENTER")
 container:SetShown(Minimap:IsShown())
-Minimap:HookScript("OnShow", function()
+Utils.AddScript(Minimap, "OnShow", function()
     container:Show()
 end)
-Minimap:HookScript("OnHide", function()
+Utils.AddScript(Minimap, "OnHide", function()
     container:Hide()
 end)
 
@@ -138,7 +142,7 @@ local gem = Around(Layer("MinimapGem", "OVERLAY", 0), 0)
 local gemPulse = Around(Layer("MinimapGem", "OVERLAY", 1), 3)
 gemPulse:SetBlendMode("ADD")
 gemPulse:SetAlpha(0)
-local glow = Around(Layer("MinimapGlow", "BACKGROUND", 0), 13)
+local glow = Around(Layer("MinimapGlow", "BACKGROUND", 0), 20)
 glow:SetBlendMode("ADD")
 glow:SetAlpha(0)
 
@@ -150,16 +154,63 @@ local function Press(down)
     end
 end
 
-button:SetScript("OnMouseDown", function()
+Utils.Script(button, "OnMouseDown", function()
     Press(true)
 end)
-button:SetScript("OnMouseUp", function()
+Utils.Script(button, "OnMouseUp", function()
     Press(false)
 end)
 
--- Hover: the handle eases a quarter turn and the glow fades in, and back on leave. Driven by an
--- OnUpdate that only runs while something is still moving.
--- With fading on, the button's alpha eases the same way.
+-- Rewards waiting in the vault: the gem pulses until they're claimed (RefreshAttention).
+local pulse = gemPulse:CreateAnimationGroup()
+pulse:SetLooping("BOUNCE")
+local fade = pulse:CreateAnimation("Alpha")
+fade:SetFromAlpha(0)
+fade:SetToAlpha(0.9)
+fade:SetDuration(1)
+fade:SetSmoothing("IN_OUT")
+
+-- A slot of the vault has unlocked: the handle makes one whole turn in the glow, and as it comes to rest
+-- the gem flashes and a ring of light leaves the door. Nothing else: no sound, no message, no window.
+local TURN_TIME, TURN_END = 1.2, 2.3
+local TURN_REST = 1.15 -- the handle has slowed to a stop, all but
+local RING_TIME = 0.7
+-- at: seconds since the turn began, while it lasts; ring: its ring of light, made for the first one
+local turn = {}
+
+-- The turn's next moment. Returns how far round the handle is, and the glow with it.
+local function StepTurn(elapsed)
+    local at = math.min(turn.at + math.min(elapsed, 0.1), TURN_END)
+    turn.at = at < TURN_END and at or nil
+    local k = math.min(1, at / TURN_TIME)
+    local round = k < 0.5 and 4 * k * k * k or 1 - (2 - 2 * k) ^ 3 / 2
+    local rest = math.max(0, at - TURN_REST)
+    local left = 1 - rest / (TURN_END - TURN_REST)
+    -- while rewards wait, the gem keeps its own pulse
+    if not pulse:IsPlaying() then
+        gemPulse:SetAlpha(rest > 0 and left * left * left or 0)
+    end
+    local out = math.min(1, rest / RING_TIME)
+    if rest > 0 then
+        Around(turn.ring, -2 + 14 * (1 - (1 - out) ^ 3))
+    end
+    turn.ring:SetAlpha(rest > 0 and 1 - out or 0)
+    return 360 * round, 0.85 * math.min(1, at / 0.4) * left
+end
+
+local function StopTurn()
+    if turn.at then
+        turn.at = nil
+        turn.ring:SetAlpha(0)
+        if not pulse:IsPlaying() then
+            gemPulse:SetAlpha(0)
+        end
+    end
+end
+
+-- Hover: the handle eases a quarter turn and the glow fades in, and back on leave. With fading on, the
+-- button's alpha eases the same way. Driven by an OnUpdate that only runs while something is still
+-- moving, a turn included.
 local motion = { angle = 0, target = 0, glow = 0, glowTarget = 0, alpha = 1, alphaTarget = 1, fading = false }
 local animator = CreateFrame("Frame", nil, button)
 
@@ -167,13 +218,19 @@ local function Step(_, elapsed)
     motion.angle = motion.angle + (motion.target - motion.angle) * math.min(1, elapsed * 9)
     motion.glow = motion.glow + (motion.glowTarget - motion.glow) * math.min(1, elapsed * 12)
     motion.alpha = motion.alpha + (motion.alphaTarget - motion.alpha) * math.min(1, elapsed * 10)
+    local round, shine = 0, 0
+    if turn.at then
+        round, shine = StepTurn(elapsed)
+    end
     if math.abs(motion.target - motion.angle) < 0.2 and math.abs(motion.glowTarget - motion.glow) < 0.01
         and math.abs(motion.alphaTarget - motion.alpha) < 0.01 then
         motion.angle, motion.glow, motion.alpha = motion.target, motion.glowTarget, motion.alphaTarget
-        animator:SetScript("OnUpdate", nil)
+        if not turn.at then
+            animator:SetScript("OnUpdate", nil)
+        end
     end
-    wheel:SetRotation(math.rad(motion.angle))
-    glow:SetAlpha(motion.glow)
+    wheel:SetRotation(math.rad(motion.angle - round))
+    glow:SetAlpha(math.max(motion.glow, shine))
     if motion.fading then
         button:SetAlpha(motion.alpha)
     end
@@ -184,17 +241,32 @@ local function AnimateTo(angle, glowAlpha, alpha)
     if alpha then
         motion.alphaTarget = alpha
     end
-    animator:SetScript("OnUpdate", Step)
+    Utils.Script(animator, "OnUpdate", Step)
 end
 
--- Rewards waiting in the vault: the gem pulses until they're claimed.
-local pulse = gemPulse:CreateAnimationGroup()
-pulse:SetLooping("BOUNCE")
-local fade = pulse:CreateAnimation("Alpha")
-fade:SetFromAlpha(0)
-fade:SetToAlpha(0.9)
-fade:SetDuration(1)
-fade:SetSmoothing("IN_OUT")
+-- The glow, and the turn's ring, in the accent color.
+local function PaintLight()
+    local accent = Utils.AccentColor()
+    glow:SetVertexColor(accent[1], accent[2], accent[3])
+    if turn.ring then
+        turn.ring:SetVertexColor(accent[1], accent[2], accent[3])
+    end
+end
+
+-- Plays the turn, unless it's off (settings) or the button is out of sight: it isn't kept for later.
+function BGV.Minimap.Turn()
+    if (BetterGreatVaultDB and BetterGreatVaultDB.minimapTurn == false) or not button:IsVisible() then
+        return
+    end
+    if not turn.ring then
+        turn.ring = Around(Layer("CaseRing", "OVERLAY", 2), 0)
+        turn.ring:SetBlendMode("ADD")
+        turn.ring:SetAlpha(0)
+    end
+    PaintLight()
+    turn.at = 0
+    Utils.Script(animator, "OnUpdate", Step)
+end
 
 local function RewardsWaiting()
     return C_WeeklyRewards and type(C_WeeklyRewards.HasAvailableRewards) == "function"
@@ -261,7 +333,7 @@ local function Place()
 end
 
 -- A minimap addon resizing the minimap moves the edge.
-Minimap:HookScript("OnSizeChanged", function()
+Utils.AddScript(Minimap, "OnSizeChanged", function()
     Place()
 end)
 
@@ -395,10 +467,10 @@ end
 local POPUP_W = 300
 local PAD = 12
 local HEADER_H = 46
-local LABEL_W = 78
 local CHIP_W = 62
 local CHIP_H = 20
 local CHIP_GAP = 6
+local CHIPS_W = 3 * CHIP_W + 2 * CHIP_GAP
 local CALLOUT_H = 40
 local ROW_TYPES = { "Raid", "Activities", "World" }
 local ACTIONS = {
@@ -431,7 +503,7 @@ local function BuildPopup()
     popup:SetWidth(POPUP_W)
     popup:Hide()
     -- It goes when its owner does: a menu row whose menu closed sends no leave event.
-    popup:SetScript("OnUpdate", function(self)
+    Utils.Script(popup, "OnUpdate", function(self)
         if self.owner and not self.owner:IsVisible() then
             self:Hide()
         end
@@ -492,20 +564,8 @@ local function BuildPopup()
     for index = 1, #ROW_TYPES do
         local row = { chips = {} }
         row.label = Text("GameFontNormalSmall", 0.66, 0.66, 0.7)
-        row.label:SetWidth(LABEL_W - 6)
         for chipIndex = 1, 3 do
-            local chip = {}
-            chip.fill = Pixel(popup, "ARTWORK", 1, 1, 1, 1)
-            chip.fill:SetSize(CHIP_W, CHIP_H)
-            chip.bar = Pixel(popup, "ARTWORK", 1, 1, 1, 1)
-            chip.bar:SetDrawLayer("ARTWORK", 1)
-            chip.bar:SetHeight(2)
-            chip.bar:SetPoint("BOTTOMLEFT", chip.fill, "BOTTOMLEFT", 0, 0)
-            chip.text = Text("GameFontHighlightSmall", 0.96, 0.96, 0.96)
-            chip.text:SetWidth(CHIP_W - 4)
-            chip.text:SetJustifyH("CENTER")
-            chip.text:SetPoint("CENTER", chip.fill, "CENTER", 0, 1)
-            row.chips[chipIndex] = chip
+            row.chips[chipIndex] = Utils.CreateChip(popup, CHIP_W, CHIP_H, Text("GameFontHighlightSmall", 0.96, 0.96, 0.96))
         end
         popup.rows[index] = row
     end
@@ -524,6 +584,12 @@ local function BuildPopup()
     popup.nextTitle:SetPoint("TOPLEFT", popup.nextBox, "TOPLEFT", 12, -7)
     popup.nextText = Text("GameFontHighlightSmall", 0.7, 0.7, 0.74)
     popup.nextText:SetPoint("TOPLEFT", popup.nextTitle, "BOTTOMLEFT", 0, -3)
+
+    -- The other characters, in one line: how many have rewards waiting.
+    popup.alts = Text("GameFontNormalSmall", 0.66, 0.66, 0.7)
+    popup.alts:SetText(Utils.Upper(L["Alts"]))
+    popup.altsText = Text("GameFontHighlightSmall", 0.96, 0.96, 0.96)
+    popup.altsText:SetJustifyH("RIGHT")
 
     -- What each click does: the action, and its mouse button in the accent color.
     popup.divider = Pixel(popup, "ARTWORK", 1, 1, 1, 0.08)
@@ -596,60 +662,26 @@ local function WeekRows()
     return rows
 end
 
--- A slot unlocked before its reward item loaded: look the reward up again, as the vault does,
--- and show its item level once the item arrives. Kept here: the vault's snapshot is left as is.
-local lookups = setmetatable({}, { __mode = "k" })
+-- Something the open popup shows has loaded since: laid out again.
+local function RelayPopup()
+    if popup and popup:IsShown() then
+        LayoutPopup()
+    end
+end
 
 local function SlotItemLevel(slot)
-    if Utils.IsUsableNumber(slot.itemLevel) then
-        return slot.itemLevel
-    end
-    local lookup = lookups[slot]
-    if lookup then
-        return lookup.itemLevel
-    end
-    if type(slot.source) ~= "table" or not (BGV.Rewards and type(BGV.Rewards.ResolveReward) == "function") then
-        return nil
-    end
-    lookup = {}
-    lookups[slot] = lookup
-    local info = BGV.Rewards.ResolveReward(slot.source, function(ready)
-        if type(ready) == "table" and Utils.IsUsableNumber(ready.itemLevel) then
-            lookup.itemLevel = ready.itemLevel
-            if popup and popup:IsShown() then
-                LayoutPopup()
-            end
-        end
-    end)
-    if type(info) == "table" and Utils.IsUsableNumber(info.itemLevel) then
-        lookup.itemLevel = info.itemLevel
-    end
-    return lookup.itemLevel
+    return BGV.GreatVault.ItemLevel(slot, RelayPopup)
 end
 
 -- Unlocked: filled with the accent and showing the reward's item level (the vault's number; the
 -- difficulty or key level while the item loads). Locked: the progress, with a bar toward it.
 local function PaintChip(chip, slot, accent)
-    local r, g, b = accent[1], accent[2], accent[3]
+    local gives
     if slot.unlocked then
         local itemLevel = SlotItemLevel(slot)
-        chip.fill:SetVertexColor(r, g, b, 0.24)
-        chip.bar:SetVertexColor(r, g, b, 1)
-        chip.bar:SetWidth(CHIP_W)
-        chip.bar:Show()
-        chip.text:SetTextColor(0.96, 0.96, 0.96)
-        chip.text:SetText(itemLevel and tostring(itemLevel) or slot.qualifier or L["Unlocked"])
-        return
+        gives = itemLevel and tostring(itemLevel) or slot.qualifier or L["Unlocked"]
     end
-    local progress = Utils.IsUsableNumber(slot.progress) and slot.progress or 0
-    local threshold = Utils.IsUsableNumber(slot.threshold) and slot.threshold or 0
-    local share = threshold > 0 and math.max(0, math.min(1, progress / threshold)) or 0
-    chip.fill:SetVertexColor(1, 1, 1, 0.05)
-    chip.bar:SetVertexColor(r, g, b, 0.6)
-    chip.bar:SetWidth(math.max(1, math.floor(CHIP_W * share + 0.5)))
-    chip.bar:SetShown(share > 0)
-    chip.text:SetTextColor(0.6, 0.6, 0.64)
-    chip.text:SetText(string.format("%d/%d", progress, threshold))
+    Utils.PaintChip(chip, accent, gives, slot.progress, slot.threshold)
 end
 
 local function PlaceAt(region, x, y)
@@ -698,13 +730,11 @@ local function LayoutWeek(y, accent, rows)
         end
         for chipIndex, chip in ipairs(row.chips) do
             local slot = slots and slots[chipIndex]
-            chip.fill:SetShown(slot ~= nil)
-            chip.text:SetShown(slot ~= nil)
+            Utils.ShowChip(chip, slot ~= nil)
             if slot then
-                PlaceAt(chip.fill, PAD + LABEL_W + (chipIndex - 1) * (CHIP_W + CHIP_GAP), y)
+                chip.fill:ClearAllPoints()
+                chip.fill:SetPoint("TOPRIGHT", popup, "TOPRIGHT", -PAD - (3 - chipIndex) * (CHIP_W + CHIP_GAP), -y)
                 PaintChip(chip, slot, accent)
-            else
-                chip.bar:Hide()
             end
         end
         if slots then
@@ -714,14 +744,15 @@ local function LayoutWeek(y, accent, rows)
     return y + 4
 end
 
--- The vault's next step (GreatVault.NextStep), as its two lines; nil when there's none.
+-- The vault's next step (GreatVault.NextStep), as its two lines; nil when there's none. An item level
+-- it had to leave out while its item loads joins the open popup once it's in.
 local function NextStepLines()
     local vault = BGV.GreatVault
     if not (vault and type(vault.GetSnapshot) == "function" and type(vault.NextStep) == "function") then
         return nil
     end
     local ok, snapshot = pcall(vault.GetSnapshot)
-    local step = ok and vault.NextStep(snapshot)
+    local step = ok and vault.NextStep(snapshot, RelayPopup)
     if not step then
         return nil
     end
@@ -737,6 +768,12 @@ local function LayoutNext(y, accent, what, gives)
     popup.nextTitle:SetText(what)
     popup.nextText:SetText(gives)
     return y + CALLOUT_H + 12
+end
+
+-- How many of the other characters have rewards waiting, in words; nil when none does or it isn't wanted.
+local function AltsLine()
+    local count = PopupAlts() and BGV.Characters.OthersWaiting() or 0
+    return count > 0 and string.format(L["%d with rewards waiting"], count) or nil
 end
 
 function LayoutPopup()
@@ -778,9 +815,7 @@ function LayoutPopup()
         for _, row in ipairs(popup.rows) do
             row.label:Hide()
             for _, chip in ipairs(row.chips) do
-                chip.fill:Hide()
-                chip.bar:Hide()
-                chip.text:Hide()
+                Utils.ShowChip(chip, false)
             end
         end
     end
@@ -795,8 +830,19 @@ function LayoutPopup()
         y = LayoutNext(y, accent, what, gives)
     end
 
-    popup.divider:SetShown(waiting or week or step)
-    if waiting or week or step then
+    local alts = AltsLine()
+    popup.alts:SetShown(alts ~= nil)
+    popup.altsText:SetShown(alts ~= nil)
+    if alts then
+        PlaceAt(popup.alts, PAD, y)
+        popup.altsText:ClearAllPoints()
+        popup.altsText:SetPoint("TOPRIGHT", popup, "TOPRIGHT", -PAD, -y)
+        popup.altsText:SetText(alts)
+        y = y + 23
+    end
+
+    popup.divider:SetShown(waiting or week or step or alts ~= nil)
+    if waiting or week or step or alts then
         PlaceAt(popup.divider, PAD, y)
         popup.divider:SetPoint("TOPRIGHT", popup, "TOPRIGHT", -PAD, -y)
         y = y + 11
@@ -830,8 +876,23 @@ function LayoutPopup()
         width = math.max(width, PAD * 2 + 24 + (popup.nextTitle:GetStringWidth() or 0),
             PAD * 2 + 24 + (popup.nextText:GetStringWidth() or 0))
     end
+    if alts then
+        width = math.max(width, PAD * 2 + 16 + (popup.alts:GetStringWidth() or 0) + (popup.altsText:GetStringWidth() or 0))
+    end
     width = math.max(width, PAD * 2 + 38 + (popup.subtitle:GetStringWidth() or 0))
-    popup:SetWidth(math.ceil(width))
+    -- The rows' names have what the chips on the right leave.
+    if week then
+        for _, row in ipairs(popup.rows) do
+            if row.label:IsShown() then
+                width = math.max(width, PAD * 2 + CHIPS_W + 6 + Utils.TextWidth(row.label))
+            end
+        end
+    end
+    width = math.ceil(width)
+    popup:SetWidth(width)
+    for _, row in ipairs(popup.rows) do
+        row.label:SetWidth(width - PAD * 2 - CHIPS_W - 6)
+    end
 end
 
 -- Beside the button, toward the middle of the screen.
@@ -943,6 +1004,8 @@ function BGV.Minimap.StatusLines()
             end
         end
     end
+    local alts = AltsLine()
+    lines[#lines + 1] = alts and string.format("%s: %s", L["Alts"], alts)
     lines[#lines + 1] = ResetIn()
     return lines
 end
@@ -1010,7 +1073,7 @@ local function DragRelease(self)
     return self.dragging or (stopped ~= nil and GetTime() - stopped < 0.2)
 end
 
-button:SetScript("OnClick", function(self, mouseButton)
+Utils.Script(button, "OnClick", function(self, mouseButton)
     if DragRelease(self) then
         return
     end
@@ -1020,13 +1083,13 @@ button:SetScript("OnClick", function(self, mouseButton)
     end
 end)
 
-button:SetScript("OnDragStart", function(self)
+Utils.Script(button, "OnDragStart", function(self)
     if Locked() then
         return
     end
     HidePopup()
     self.dragging = true
-    self:SetScript("OnUpdate", function(buttonFrame)
+    Utils.Script(self, "OnUpdate", function(buttonFrame)
         if not buttonFrame.dragging or not Minimap then
             buttonFrame:SetScript("OnUpdate", nil)
             return
@@ -1043,15 +1106,14 @@ button:SetScript("OnDragStart", function(self)
     end)
 end)
 
-button:SetScript("OnDragStop", function(self)
+Utils.Script(button, "OnDragStop", function(self)
     self.dragging = false
     self.dragStopped = GetTime()
     self:SetScript("OnUpdate", nil)
 end)
 
-button:SetScript("OnEnter", function(self)
-    local accent = Utils.AccentColor()
-    glow:SetVertexColor(accent[1], accent[2], accent[3])
+Utils.Script(button, "OnEnter", function(self)
+    PaintLight()
     hovered = true
     AnimateTo(-90, 0.6, motion.fading and 1 or nil)
     if PopupOnHover() then
@@ -1059,14 +1121,17 @@ button:SetScript("OnEnter", function(self)
     end
 end)
 
-button:SetScript("OnLeave", function()
+Utils.Script(button, "OnLeave", function()
     Press(false)
     hovered = false
     AnimateTo(0, 0, motion.fading and RestAlpha() or nil)
     HidePopup()
 end)
 
-button:SetScript("OnHide", HidePopup)
+Utils.Script(button, "OnHide", function()
+    StopTurn()
+    HidePopup()
+end)
 
 function BGV.Minimap.RegisterSettings()
     BGV.Minimap.Apply()

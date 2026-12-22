@@ -2,6 +2,10 @@ local _, BGV = ...
 
 -- Midnight Season 2 delve, prey, and world-boss gear.
 -- The reel keeps the pieces the current spec can equip.
+
+-- The season these lists are for (C_MythicPlus.GetCurrentSeason): in another, the addon lists no
+-- world loot rather than last season's.
+BGV.WorldLootSeason = 18
 local DELVES = {
     272227, -- Galerider's Veil
     272226, -- Miststalker's Shroud

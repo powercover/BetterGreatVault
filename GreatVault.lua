@@ -405,39 +405,33 @@ function GreatVault.RaidRows(activityType, index)
         return rows
     end
 
-    local ordered = {}
     for _, encounter in ipairs(encounters) do
-        ordered[#ordered + 1] = encounter
-    end
-    table.sort(ordered, function(left, right)
-        if left.instanceID ~= right.instanceID then
-            return (left.instanceID or 0) < (right.instanceID or 0)
-        end
-        local leftKilled = (left.bestDifficulty or 0) > 0
-        local rightKilled = (right.bestDifficulty or 0) > 0
-        if leftKilled ~= rightKilled then
-            return leftKilled
-        end
-        return (left.uiOrder or 0) < (right.uiOrder or 0)
-    end)
-
-    for _, encounter in ipairs(ordered) do
         local name, instanceName, journalInstanceID, journalEncounterID, dungeonEncounterID = EncounterName(encounter.encounterID)
         local difficultyName = Utils.DifficultyName(encounter.bestDifficulty)
         rows[#rows + 1] = {
-            name = name or string.format(L["Encounter %s"], tostring(encounter.encounterID)),
+            name = name or string.format(L["Encounter %s"], Utils.IsUsableNumber(encounter.encounterID) and tostring(encounter.encounterID) or "?"),
             instanceName = instanceName,
             journalInstanceID = Utils.IsUsableNumber(journalInstanceID) and journalInstanceID or nil,
             journalEncounterID = Utils.IsUsableNumber(journalEncounterID) and journalEncounterID or nil,
             dungeonEncounterID = Utils.IsUsableNumber(dungeonEncounterID) and dungeonEncounterID or nil,
             activityEncounterID = Utils.IsUsableNumber(encounter.encounterID) and encounter.encounterID or nil,
             instanceID = Utils.IsUsableNumber(encounter.instanceID) and encounter.instanceID or nil,
-            difficultyID = Utils.IsUsableNumber(encounter.bestDifficulty) and encounter.bestDifficulty or nil,
+            difficultyID = Utils.IsUsableNumber(encounter.bestDifficulty) and Utils.RaidDifficulty(encounter.bestDifficulty) or nil,
             uiOrder = Utils.IsUsableNumber(encounter.uiOrder) and encounter.uiOrder or nil,
             difficultyName = difficultyName,
             defeated = Utils.IsUsableNumber(encounter.bestDifficulty) and encounter.bestDifficulty > 0,
         }
     end
+    -- by raid, the bosses killed first; sorted by what was read, never by the game's own values
+    table.sort(rows, function(left, right)
+        if left.instanceID ~= right.instanceID then
+            return (left.instanceID or 0) < (right.instanceID or 0)
+        end
+        if left.defeated ~= right.defeated then
+            return left.defeated
+        end
+        return (left.uiOrder or 0) < (right.uiOrder or 0)
+    end)
 
     return rows
 end
@@ -525,7 +519,6 @@ local function BuildSlot(activity, activities)
         qualifier = GreatVault.QualifierText(activity),
         itemLevel = nil,
         itemQuality = nil,
-        upgrade = unlocked and BGV.Rewards.GetNextIncrease(activity) or nil,
         runs = nil,
         encounters = nil,
         worldTiers = nil,
@@ -537,6 +530,7 @@ local function BuildSlot(activity, activities)
     if Utils.SameType(activity.type, Utils.ThresholdType("Activities")) then
         slot.runs = GreatVault.DungeonRows(activity.threshold)
     elseif Utils.SameType(activity.type, Utils.ThresholdType("Raid")) then
+        slot.level = Utils.RaidDifficulty(slot.level)
         slot.encounters = GreatVault.RaidRows(activity.type, activity.index)
         slot.killSummary = GreatVault.KillSummary(slot.encounters)
         activity.bgvEncounters = slot.encounters
@@ -557,6 +551,53 @@ local function BuildSlot(activity, activities)
     end
 
     return slot
+end
+
+-- A slot's reward item level. A slot read before its reward item had loaded is looked up again: nil until
+-- it's in, and then every `onReady` that asked meanwhile is called. Kept beside the snapshot, whose
+-- slots stay as they are.
+local lookups = setmetatable({}, { __mode = "k" })
+
+function GreatVault.ItemLevel(slot, onReady)
+    if Utils.IsUsableNumber(slot.itemLevel) then
+        return slot.itemLevel
+    end
+    local lookup = lookups[slot]
+    if not lookup then
+        if type(slot.source) ~= "table" then
+            return nil
+        end
+        lookup = { asked = {} }
+        lookups[slot] = lookup
+        local info = BGV.Rewards.ResolveReward(slot.source, function(ready)
+            if type(ready) == "table" and Utils.IsUsableNumber(ready.itemLevel) then
+                lookup.itemLevel = ready.itemLevel
+                local asked = lookup.asked
+                lookup.asked = {}
+                for callback in pairs(asked) do
+                    callback()
+                end
+            end
+        end)
+        if type(info) == "table" and Utils.IsUsableNumber(info.itemLevel) then
+            lookup.itemLevel = info.itemLevel
+        end
+    end
+    if not lookup.itemLevel and onReady then
+        lookup.asked[onReady] = true
+    end
+    return lookup.itemLevel
+end
+
+-- What raises an unlocked slot's reward: { nextLevel, itemLevel }, nil at the top. Looked up when it's
+-- asked for, and kept. A raid's comes from an item that may still be loading: none until then, and
+-- `onReady` is called once it's in.
+function GreatVault.Upgrade(slot, onReady)
+    if slot.unlocked and slot.upgrade == nil and type(slot.source) == "table" then
+        slot.upgrade = BGV.Rewards.GetNextIncrease(slot.source, not slot.upgradeAwaited and onReady or nil)
+        slot.upgradeAwaited = slot.upgradeAwaited or onReady ~= nil
+    end
+    return slot.upgrade
 end
 
 function GreatVault.KillSummary(encounters)
@@ -604,16 +645,18 @@ function GreatVault.GetSnapshot()
         snapshot[#snapshot + 1] = BuildSlot(activity, activities)
     end
 
-    table.sort(snapshot, function(left, right)
-        local leftOrder, rightOrder = 99, 99
-        for index, name in ipairs(DISPLAY_ORDER) do
-            if Utils.SameType(left.type, Utils.ThresholdType(name)) then
-                leftOrder = index
-            end
-            if Utils.SameType(right.type, Utils.ThresholdType(name)) then
-                rightOrder = index
+    -- each slot's row looked up once, not in every comparison
+    local order = {}
+    for index, name in ipairs(DISPLAY_ORDER) do
+        local kind = Utils.ThresholdType(name)
+        for _, slot in ipairs(snapshot) do
+            if Utils.SameType(slot.type, kind) then
+                order[slot] = index
             end
         end
+    end
+    table.sort(snapshot, function(left, right)
+        local leftOrder, rightOrder = order[left] or 99, order[right] or 99
         if leftOrder ~= rightOrder then
             return leftOrder < rightOrder
         end
@@ -625,9 +668,8 @@ function GreatVault.GetSnapshot()
 end
 
 -- What to run next: the fewest activities that unlock a slot or raise a slot's reward, from the
--- vault's own numbers (its thresholds, and the next item level C_WeeklyRewards gives a slot).
+-- vault's own numbers (its thresholds, and the next item level it gives a slot: GreatVault.Upgrade).
 local NEXT_ROWS = { "Raid", "Activities", "World" }
-local RAID_RANK = { [17] = 1, [14] = 2, [15] = 3, [16] = 4 }
 
 local function RowOf(slot)
     for _, name in ipairs(NEXT_ROWS) do
@@ -652,12 +694,12 @@ local function DoneAtLeast(row, slot, level)
             done = done + mythic
         end
     elseif row == "Raid" then
-        local rank = RAID_RANK[level]
+        local rank = Utils.RAID_RANK[Utils.RaidDifficulty(level)]
         if not rank or type(slot.encounters) ~= "table" then
             return nil
         end
         for _, encounter in ipairs(slot.encounters) do
-            if (RAID_RANK[encounter.difficultyID] or 0) >= rank then
+            if (Utils.RAID_RANK[encounter.difficultyID] or 0) >= rank then
                 done = done + 1
             end
         end
@@ -671,7 +713,8 @@ local function DoneAtLeast(row, slot, level)
     return done
 end
 
--- What counts toward the next level: "+10 or higher", "Heroic or higher", "Tier 8 or higher".
+-- What counts toward the next level: "+10 or higher", "Heroic or higher" ("Mythic": there's nothing
+-- above it), "Tier 8 or higher".
 local function LevelText(row, level)
     if row == "Activities" then
         if level >= 2 then
@@ -680,7 +723,8 @@ local function LevelText(row, level)
         return L["Mythic dungeon"]
     elseif row == "Raid" then
         local name = Utils.DifficultyName(level)
-        return name and string.format(L["%s or higher"], name) or nil
+        local top = Utils.RAID_RANK[Utils.RaidDifficulty(level)] == 4
+        return name and (top and name or string.format(L["%s or higher"], name)) or nil
     elseif level > 1 then
         return string.format(L["Tier %d or higher"], level)
     end
@@ -688,8 +732,9 @@ end
 
 -- The step: { slot, need, what, itemLevel (raising a reward) }, or nil when nothing is left to gain
 -- this week. The fewest activities win; for as many, unlocking a slot (one more choice) before
--- raising one, then the higher item level.
-function GreatVault.NextStep(snapshot)
+-- raising one, then the higher item level. `onReady` is called when a level it was missing is in
+-- (GreatVault.Upgrade).
+function GreatVault.NextStep(snapshot, onReady)
     local best
     local function Better(step)
         if not best or step.need ~= best.need then
@@ -704,6 +749,7 @@ function GreatVault.NextStep(snapshot)
     for _, slot in ipairs(type(snapshot) == "table" and snapshot or {}) do
         local row = type(slot) == "table" and RowOf(slot)
         if row and Utils.IsUsableNumber(slot.threshold) and Utils.IsUsableNumber(slot.progress) then
+            local upgrade = GreatVault.Upgrade(slot, onReady)
             local step
             if not slot.unlocked then
                 -- only a row's first locked slot: the others need more
@@ -713,13 +759,13 @@ function GreatVault.NextStep(snapshot)
                         or slot.unit or GreatVault.UnitName(slot)
                     step = { slot = slot, need = slot.threshold - slot.progress, what = what }
                 end
-            elseif type(slot.upgrade) == "table" and Utils.IsUsableNumber(slot.upgrade.nextLevel)
-                and Utils.IsUsableNumber(slot.upgrade.itemLevel)
-                and not (Utils.IsUsableNumber(slot.itemLevel) and slot.upgrade.itemLevel <= slot.itemLevel) then
-                local done = DoneAtLeast(row, slot, slot.upgrade.nextLevel)
-                local what = LevelText(row, slot.upgrade.nextLevel)
+            elseif type(upgrade) == "table" and Utils.IsUsableNumber(upgrade.nextLevel)
+                and Utils.IsUsableNumber(upgrade.itemLevel)
+                and not (Utils.IsUsableNumber(slot.itemLevel) and upgrade.itemLevel <= slot.itemLevel) then
+                local done = DoneAtLeast(row, slot, upgrade.nextLevel)
+                local what = LevelText(row, upgrade.nextLevel)
                 if done and what and done < slot.threshold then
-                    step = { slot = slot, need = slot.threshold - done, what = what, itemLevel = slot.upgrade.itemLevel }
+                    step = { slot = slot, need = slot.threshold - done, what = what, itemLevel = upgrade.itemLevel }
                 end
             end
             if step and step.need > 0 and type(step.what) == "string" and Better(step) then

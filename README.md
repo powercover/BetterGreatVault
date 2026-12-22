@@ -4,7 +4,7 @@
 
 **See exactly what your Great Vault can give before you choose.**
 
-![Game version](https://img.shields.io/badge/WoW-Retail%2012.1%20(Midnight)-1f6fb2)
+![Game version](https://img.shields.io/badge/WoW-Retail%2012.1%20and%2012.2%20(Midnight)-1f6fb2)
 ![Addon version](https://img.shields.io/badge/version-1.1.1-d9a633)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-3c9a5f)
 ![Languages](https://img.shields.io/badge/languages-11-7a5cc2)
@@ -24,7 +24,11 @@ database list every reward for any class and specialization, so you know what to
   so instead of guessing.
 - **Loot reels.** Every unlocked slot previews the loot it can award, colored by Best-in-Slot tier.
 - **An opening style for every specialization.** 40 animations, one for each specialization, from
-  Mortal Strike to Sands of Time, plus three extras.
+  Mortal Strike to Sands of Time, plus six extras.
+- **See your progress happen.** Open the vault after a run and what's new plays once: each count
+  goes up from where you last saw it, and the slot you earned unlocks in front of you.
+- **All your characters in one list.** Every character's nine slots, item levels and waiting
+  rewards, without logging in to each.
 - **Loot table and loot database.** Every reward, at its exact item level, with search, slot and
   stat filters, set bonuses and item comparison.
 - **Light by design.** Nothing runs every frame unless something on screen is moving.
@@ -36,6 +40,9 @@ database list every reward for any class and specialization, so you know what to
 
 - **Progress and reward on every slot.** `3 / 4 Raid Bosses`, then the reward's upgrade track and
   exact item level once it unlocks.
+- **What changed since your last visit.** Each count goes up from where you last saw it as the slot's
+  frame lights up, a slot you've just earned unlocks in front of you, and once all nine are open,
+  two lights run down the vault's frame. Each change plays once. `/bgv replay` plays the week again.
 - **Loot reels.** Pointing at an unlocked slot opens it onto a reel of the loot it can give.
 - **Detailed slot tooltips.** What counts toward the slot (bosses killed, Mythic+ runs, world
   activity tiers), what the next slot needs, and the next step up in reward.
@@ -48,10 +55,11 @@ database list every reward for any class and specialization, so you know what to
   will be, and the button still works.
 - **Your rewards, revealed.** At the Great Vault, with rewards to choose from, every slot holding
   one opens at once in your opening style. Its reel slows to a stop on the item it holds, which
-  grows and shows its name and item level. Point at it for the item's own tooltip. Clicking still
-  selects it, and choosing works exactly as in Blizzard's vault. Opened from elsewhere once the
-  rewards are rolled, the slots show them the same way, already open and still, under Blizzard's
-  "unclaimed rewards" notice. With slot animations off, the vault is Blizzard's.
+  grows and shows its name and item level. An S-tier item lands with a flash, rays and sparks;
+  every other item lands quietly. Point at it for the item's own tooltip. Clicking still selects
+  it, and choosing works exactly as in Blizzard's vault. Opened from elsewhere once the rewards are
+  rolled, the slots show them the same way, already open and still, under Blizzard's "unclaimed
+  rewards" notice. With slot animations off, the vault is Blizzard's.
 - **Sad gates.** Point at the vault's **Collect** button, which takes another reward instead of an
   item, and your completed slots look disappointed. The slot holding your best reward takes it
   hardest. At the vault, the open slots close over their rewards first, and open onto them again
@@ -78,7 +86,7 @@ beside the menu.
 | Shaman | Elemental: **Lightning Strike** · Enhancement: **Stormstrike** · Restoration: **Tidal Wave** |
 | Warlock | Affliction: **Corruption** · Demonology: **Demonic Gateway** · Destruction: **Chaos Bolt** |
 | Warrior | Arms: **Mortal Strike** · Fury: **Rampage** · Protection: **Shield Slam** |
-| Extras | **Vault Door** · **Classic** · **Old Cartoon** |
+| Extras | **Vault Door** · **Classic** · **Old Cartoon** · **Titan Lock** · **Mosaic** · **Steel Iris** |
 
 ### Loot table
 
@@ -113,12 +121,31 @@ whose exact item level isn't known can't be picked: the database never guesses. 
 the set's bonuses for the chosen specialization, or for each of the class's specializations with
 All specs or All classes.
 
+### Your characters
+
+The loot table's **Characters** tab (or `/bgv alts`) lists your characters, one row each:
+
+- all nine slots of this week's vault, with the item level of each unlocked one and the progress of
+  each locked one;
+- **Rewards waiting** for a character that has something to collect, with the item levels it
+  earned. After the weekly reset that includes characters you haven't logged in to yet;
+- when you last played it. Characters with rewards waiting come first, then those with the most
+  slots unlocked.
+
+A character joins the list the first time you log in to it with the addon. Its vault is saved as it
+changes and when you log out. Right-click a row to remove it from the list. In the settings you can
+leave a character out, or list the ones below the maximum level too.
+
 ### Minimap button, addon compartment and data bars
 
-- An animated vault door: the handle turns on hover, and the gem pulses while rewards are waiting.
+- An animated vault door: the handle turns on hover, the gem pulses while rewards are waiting, and
+  the handle makes one full turn when a slot unlocks. No sound, no message.
 - Hover it for this week's vault at a glance: each slot's item level or progress, the time to the
   weekly reset, and what each click does. While rewards wait, it says so first, and shows the
   week once something counts toward it.
+- **Next step:** the fewest runs that unlock a slot or raise a reward, for dungeons, raids and the
+  world, with the exact item level the vault would give.
+- **Alts:** how many of your other characters have rewards waiting.
 - Listed in the minimap's addon compartment (Blizzard's addon menu) with the same clicks.
 - A data feed for data bars such as ElvUI, Titan Panel or ChocolateBar (`5/9` unlocked slots),
   when another addon has loaded LibDataBroker. Nothing is bundled for it.
@@ -171,8 +198,10 @@ The addon compartment entry and the data bar feed take the same clicks.
 | `/bgv` | Version and the list of commands |
 | `/bgv status` | This week's Great Vault in chat: each slot's item level or progress |
 | `/bgv db` | Open or close the loot database |
+| `/bgv alts` | Open or close the list of your characters |
 | `/bgv debug` | Turn debug mode on or off. Turning it on prints the vault's slots and any errors the addon caught |
 | `/bgv refresh` | Read the Great Vault again |
+| `/bgv replay` | Play this week's progress in the vault again |
 | `/bgv perf` | What the addon costs: CPU time a frame and slow frames (from the game's addon profiler, counted since the game started), memory, load time, and the last slot animation and loot table load |
 | `/bgv reset` | Reset settings, keeping what the addon learned about this season's rewards |
 | `/bgv news` | What's new in the addon (or click the version in the settings' About) |
@@ -190,14 +219,16 @@ accent color; the opening options play your opening animation in it. Pointing ch
 
 | Section | Options |
 | --- | --- |
-| Great Vault | Slot animations, opening style, sad faces when hovering Collect, Best-in-Slot tiers, click a slot for its loot table, loot spec button, reward reminder |
-| Minimap button | Addon compartment entry, show the button, reset position, popup on hover, this week's slots, lock position, keep on the minimap, fade until hovered |
+| Great Vault | Slot animations, opening style, sad faces when hovering Collect, play what changed, Best-in-Slot tiers, click a slot for its loot table, loot spec button, reward reminder, track this character, only max-level characters |
+| Minimap button | Addon compartment entry, show the button, reset position, popup on hover, this week's slots, next step, alts with rewards, lock position, keep on the minimap, fade until hovered, turn when a slot unlocks |
 | Appearance | Text size, language, accent color (your spec's or one you pick) |
 | Key bindings | The current keys, and a shortcut to the game's Key Bindings |
-| Tools | Open the Great Vault, loot table or loot database; debug mode; print or refresh vault data; print performance; reset settings; chat commands |
+| Tools | Open the Great Vault, loot table, loot database or characters; debug mode; print or refresh vault data; print performance; reset settings; chat commands |
 | About | Version, author and links |
 
-Settings are saved per character.
+**Slot animations** turns off everything that moves on the vault and in the loot table at once: the
+openings, what changed, and the rows sliding in. Settings are saved per character. The list of
+characters is shared by all of them.
 
 ## Languages
 
@@ -233,8 +264,10 @@ the guide was showing is put back after each read.
 
 ## Compatibility
 
-- Retail World of Warcraft 12.1.0 and 12.1.5 (`Interface: 120100, 120105`). The addon doesn't
-  load on Classic.
+- Retail World of Warcraft 12.1 and 12.2 (`Interface: 120100, 120105, 120107, 120200`). The addon
+  doesn't load on Classic.
+- Works with Blizzard's own interface, and made to fit addons that restyle the Great Vault, such as
+  ElvUI, EllesmereUI, GW2 UI and NDui.
 - Works with addons that gather minimap buttons into a bar or menu, such as EllesmereUI. To keep
   the button on the minimap instead, turn on **Keep on the minimap**.
 - If something inside the addon fails, the error is caught and kept for `/bgv debug` instead of
@@ -247,7 +280,10 @@ the guide was showing is put back after each read.
 - In the loot database, Raid Finder, Normal and Heroic item levels are learned from your own
   vault. Until your vault has shown one, that difficulty can't be picked.
 - In a new season, loot database levels appear once the game reports them or your vault has
-  shown them.
+  shown them. The Best-in-Slot tiers and the world gear are lists made for one season: they stay
+  hidden in the next one until an update brings its own.
+- The list of characters knows each one as it was when you last logged out. A character that moved
+  to another realm or was deleted stays listed until you remove it.
 - The game doesn't name individual delves or world activities for the vault, so the tooltip lists
   tiers and counts.
 - Right after login, an item level can be missing for a moment while the game loads item data.
@@ -270,7 +306,8 @@ The addon is plain Lua with no libraries.
 | File | Purpose |
 | --- | --- |
 | `Core.lua` | Events, saved settings, chat commands, key bindings, the login reminder |
-| `GreatVault.lua` | Reads the vault's slots, progress and rewards |
+| `GreatVault.lua` | Reads the vault's slots, progress and rewards; the next step |
+| `Characters.lua` | This character's week, saved for the list of the account's characters |
 | `Rewards.lua` | Loot lists and item levels from the Encounter Journal; the loot database |
 | `Bis.lua` | Best-in-Slot tiers per specialization |
 | `WorldLoot.lua` | The season's world gear: delves, prey and world bosses |
@@ -278,11 +315,16 @@ The addon is plain Lua with no libraries.
 | `Tooltip.lua` | The slot tooltip |
 | `Case.lua` | An unlocked slot's case: its gates, the loot reel, the animation engine and the first styles |
 | `CaseStyles.lua` | The specializations' opening styles |
+| `CaseExtras.lua` | Opening styles for everyone: Titan Lock, Mosaic, Steel Iris |
 | `Faces.lua` | The sad gates when you point at Collect |
+| `Changes.lua` | What changed since the last visit: counts, unlocks and all nine slots |
 | `ItemLinks.lua` | Item links at an exact item level, for tooltips and chat |
-| `LootTable.lua` | The loot table and loot database window |
+| `LootTable.lua` | The window of the loot table, the loot database and the characters |
+| `CharacterPage.lua` | The characters' rows, menus and tooltips in it |
 | `Minimap.lua` | The minimap button, its popup, the addon compartment entry and the data bar feed |
 | `Settings.lua` | The options page |
+| `SettingsPreview.lua` | The sketches that show what an option changes |
+| `News.lua` | What's new |
 | `Utils.lua` | Shared helpers, error handling, fonts, accent colors and flat widgets |
 | `Locales/` | Translations: the language system and one file per language |
 | `Bindings.xml` | Key bindings |

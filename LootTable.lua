@@ -71,7 +71,7 @@ local function Columns(width)
     local slotX = width - size.SLOT_W - 8
     local statsX = slotX - size.STATS_W
     local levelX = statsX - size.LEVEL_W
-    local tierX = BGV.Utils.ShowBisTiers() and levelX - size.TIER_W or levelX
+    local tierX = BGV.Utils.BisTiersActive() and levelX - size.TIER_W or levelX
     return tierX, levelX, statsX, slotX
 end
 
@@ -87,7 +87,8 @@ local TIER_TEXT = {
 
 -- The window and its parts, made once (Build): frame, rail, columnHeader, scroll, child (the
 -- list), headerTitle, headerReward, gearFilterButton, statFilterButton, searchBox, specButton,
--- classButton, windowTitle, railTitle and dbRows (the database's rail rows).
+-- classButton, tabs (the views' names in the title bar), railTitle, dbRows (the database's rail rows)
+-- and characterHeader (the characters' column header).
 local ui = {}
 ui.dbRows = {}
 local filterID = "ALL"
@@ -144,6 +145,7 @@ end
 -- "vault": the Great Vault's own slots. "database" (Shift+middle-click on the minimap button):
 -- everything the vault can award this season, as if everything were completed, for any class
 -- and spec, at the vault's item level for a chosen difficulty, keystone level or world tier.
+-- "characters": the account's characters and their vaults (CharacterPage.lua).
 local mode = "vault"
 -- "tier": the class set pieces, which any vault slot can award, listed once here rather than
 -- under every source, at the item level of a level picked from the other sources.
@@ -658,7 +660,7 @@ function BGV.LootTable.Reload()
 end
 
 function BGV.LootTable.RefreshPending(delay)
-    if watch.queued or not ui.frame or type(ui.frame.IsShown) ~= "function" or not ui.frame:IsShown() then
+    if watch.queued or mode == "characters" or not ui.frame or type(ui.frame.IsShown) ~= "function" or not ui.frame:IsShown() then
         return
     end
     if not (C_Timer and type(C_Timer.After) == "function") then
@@ -672,12 +674,12 @@ function BGV.LootTable.RefreshPending(delay)
         wait = math.max(wait, PASS_GAP - (GetTime() - watch.lastLayoutAt))
     end
     watch.queued = true
-    C_Timer.After(wait, function()
+    C_Timer.After(wait, BGV.Utils.Protect("loot table", function()
         watch.queued = false
         if ui.frame and ui.frame:IsShown() then
             Layout(true)
         end
-    end)
+    end))
 end
 
 function BGV.LootTable.Nudge()
@@ -827,8 +829,7 @@ if TooltipDataProcessor and type(TooltipDataProcessor.AddTooltipPostCall) == "fu
     -- It runs for every item tooltip in the game: anything but a loot table row's leaves at once, and
     -- an error in it is noted (Utils.Protect), never passed on to the game's tooltips. It paints a
     -- row's title too (ShowItemTooltip then needn't).
-    BGV.LootTable.titleByPostCall = true
-    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, BGV.Utils.Protect("item tooltip", function(tooltip)
+    BGV.LootTable.titleByPostCall = pcall(TooltipDataProcessor.AddTooltipPostCall, Enum.TooltipDataType.Item, BGV.Utils.Protect("item tooltip", function(tooltip)
         if tooltip ~= GameTooltip or (tooltip.IsForbidden and tooltip:IsForbidden()) then
             return
         end
@@ -879,7 +880,7 @@ local function ShowItemTooltip(owner, entry)
     if Item and type(Item.CreateFromItemID) == "function" then
         local item = BGV.Utils.Call(Item.CreateFromItemID, Item, entry.itemID)
         if item and type(item.IsItemDataCached) == "function" and not item:IsItemDataCached() and type(item.ContinueOnLoad) == "function" then
-            item:ContinueOnLoad(function()
+            item:ContinueOnLoad(BGV.Utils.Protect("item data", function()
                 if owner:IsShown() and owner:IsMouseOver() and owner.entry == entry then
                     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
                     FillTooltip(entry)
@@ -888,7 +889,7 @@ local function ShowItemTooltip(owner, entry)
                     end
                     owner.bgvCompare = ShouldCompare()
                 end
-            end)
+            end))
         end
     end
 end
@@ -969,13 +970,68 @@ local function ShowTipUnderPointer()
         return
     end
     for _, row in pairs(painted) do
-        if row.entry and UnderPointer(row) then
+        if row.character and UnderPointer(row) then
+            BGV.CharacterPage.ShowTooltip(row)
+            return
+        elseif row.entry and UnderPointer(row) then
             ShowItemTooltip(row, row.entry)
             return
         elseif row.bgvTierClass and UnderPointer(row) then
             ShowSetBonusTooltip(row)
             return
         end
+    end
+end
+
+-- The rows slide in one after another when the table opens or its list becomes another one: each from a
+-- little to the left, fading in, all of them in about a third of a second. Never on scrolling, filtering
+-- or a redraw; a list still loading slides in what arrives, each line once.
+--   due    the next rows painted slide in
+--   open   until the list has loaded: lines not seen yet slide in
+--   from   when each line began, by what it shows (LineKey), on `clock`; nil once all is still
+--   rows   the rows on their way, and when each began
+local slide = { TIME = 0.2, APART = 0.03, SPREAD = 0.16, SHIFT = 16, clock = 0, rows = {} }
+
+-- A row `done` (0 to 1) of its way in.
+function slide.Set(row, done)
+    local left = (1 - done) ^ 3
+    row.bgvSlideX = done < 1 and -slide.SHIFT * left or nil
+    row:SetAlpha(1 - left)
+    row:SetPoint("TOPLEFT", ui.child, "TOPLEFT", 4 + (row.bgvSlideX or 0), -row.bgvY)
+end
+
+-- A row on its way goes back to the pool.
+function slide.Drop(row)
+    if slide.rows[row] then
+        slide.rows[row] = nil
+        row.bgvSlideX = nil
+        row:SetAlpha(1)
+    end
+end
+
+function slide.Step(frame, elapsed)
+    slide.clock = slide.clock + math.min(elapsed, 0.05)
+    for row, from in pairs(slide.rows) do
+        local done = math.max(0, math.min(1, (slide.clock - from) / slide.TIME))
+        slide.Set(row, done)
+        if done == 1 then
+            slide.rows[row] = nil
+        end
+    end
+    if not next(slide.rows) then
+        frame:SetScript("OnUpdate", nil)
+        if not slide.open then
+            slide.from = nil
+        end
+    end
+end
+
+-- Every row in its place at once: the list is scrolled, or the window closes.
+function slide.Finish()
+    slide.due, slide.open, slide.from = false, false, nil
+    for row in pairs(slide.rows) do
+        slide.Set(row, 1)
+        slide.rows[row] = nil
     end
 end
 
@@ -1031,7 +1087,7 @@ local function Acquire()
         -- drawn additively and ignores its alpha, which turned rows solid white.)
         row.hover = Pixel(row, "HIGHLIGHT", 1, 1, 1, 0.12)
         row.hover:SetAllPoints()
-        row:SetScript("OnEnter", function(self)
+        BGV.Utils.Script(row, "OnEnter", function(self)
             if ListMoving() then
                 tipWaiting = true
                 return
@@ -1043,12 +1099,12 @@ local function Acquire()
             end
         end)
         row.UpdateTooltip = UpdateRowTooltip
-        row:SetScript("OnLeave", function(self)
+        BGV.Utils.Script(row, "OnLeave", function(self)
             if GameTooltip and GameTooltip:GetOwner() == self then
                 GameTooltip:Hide()
             end
         end)
-        row:SetScript("OnClick", function(self, button)
+        BGV.Utils.Script(row, "OnClick", function(self, button)
             -- Shift-click links the item in chat, Ctrl-click previews it, like the game's items.
             if button == "LeftButton" and IsModifiedClick() and self.entry and type(HandleModifiedItemClick) == "function" then
                 local link = BGV.ItemLinks.ChatLink(self.entry)
@@ -1088,9 +1144,11 @@ end
 -- Puts a painted row back in the pool. A row is either painted (in `painted`) or pooled, never
 -- both, so none is handed out twice.
 local function PoolRow(row)
+    slide.Drop(row)
     row:Hide()
-    row.entry = nil
-    pool[#pool + 1] = row
+    local home = row.character and BGV.CharacterPage.pool or pool
+    row.entry, row.character = nil, nil
+    home[#home + 1] = row
 end
 
 local function ReleaseRow(index)
@@ -1148,13 +1206,13 @@ local function PaintLinks(model)
             underline:SetPoint("TOPRIGHT", label, "BOTTOMRIGHT", 0, -1)
             underline:Hide()
             link.underline = underline
-            link:SetScript("OnEnter", function(self)
+            BGV.Utils.Script(link, "OnEnter", function(self)
                 if self.kind == "slot" then
                     self.label:SetTextColor(0.96, 0.96, 0.96)
                     self.underline:Show()
                 end
             end)
-            link:SetScript("OnLeave", function(self)
+            BGV.Utils.Script(link, "OnLeave", function(self)
                 self.underline:Hide()
                 if self.kind == "slot" and not self.selected then
                     self.label:SetTextColor(0.46, 0.46, 0.48)
@@ -1200,7 +1258,7 @@ local function PaintLinks(model)
                 link.label:SetTextColor(0.46, 0.46, 0.48)
             end
             local sectionID = section.id
-            link:SetScript("OnClick", function()
+            BGV.Utils.Script(link, "OnClick", function()
                 selectedKey = sectionID
                 Layout()
             end)
@@ -1339,14 +1397,7 @@ local function PaintStats(row, texts, r, g, b)
     end
 end
 
--- The width of a font string's text on one line, whatever width the string is set to.
-local function TextWidth(fontString)
-    local width = fontString.GetUnboundedStringWidth and fontString:GetUnboundedStringWidth()
-    if type(width) ~= "number" then
-        width = fontString:GetStringWidth()
-    end
-    return math.ceil(width or 0)
-end
+local TextWidth = BGV.Utils.TextWidth
 
 -- Fits a column's label, and the filter button after it, into `room`. Translations run longer
 -- than English: a label too long for its column is cut short with "..." (the full name shows
@@ -1370,8 +1421,8 @@ local function PlaceHeader(rowWidth)
     local labels = ui.columnHeader.labels
     labels.item:SetPoint("LEFT", ui.columnHeader, "LEFT", 4 + 9, 0)
     labels.tier:SetPoint("LEFT", ui.columnHeader, "LEFT", 4 + tierX, 0)
-    labels.tier:SetShown(BGV.Utils.ShowBisTiers())
-    labels.tier.hover:SetShown(BGV.Utils.ShowBisTiers())
+    labels.tier:SetShown(BGV.Utils.BisTiersActive())
+    labels.tier.hover:SetShown(BGV.Utils.BisTiersActive())
     labels.level:SetPoint("LEFT", ui.columnHeader, "LEFT", 4 + levelX, 0)
     labels.stats:SetPoint("LEFT", ui.columnHeader, "LEFT", 4 + statsX, 0)
     labels.slot:SetPoint("LEFT", ui.columnHeader, "LEFT", 4 + slotX, 0)
@@ -1585,9 +1636,31 @@ local function PaintItem(line)
     return row
 end
 
+local function PaintCharacter(line)
+    local page = BGV.CharacterPage
+    local row = table.remove(page.pool)
+    if not row then
+        row = page.Create(ui.child)
+        BGV.Utils.Script(row, "OnEnter", function(self)
+            if ListMoving() then
+                tipWaiting = true
+            else
+                page.ShowTooltip(self)
+            end
+        end)
+    end
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", ui.child, "TOPLEFT", 4, -line.y)
+    page.Paint(row, line.character, listWidth, line.index % 2 == 0, accentColor)
+    row:Show()
+    return row
+end
+
 local function PaintLine(line)
     if line.kind == "item" then
         return PaintItem(line)
+    elseif line.kind == "character" then
+        return PaintCharacter(line)
     elseif line.kind == "group" then
         return AddGroupHeader(line.group, listWidth, line.y)
     elseif line.kind == "source" then
@@ -1653,12 +1726,40 @@ end
 -- same x (PaintItem and the headers); only the stripe follows the line's place in its group.
 local function MoveRow(row, line)
     row:ClearAllPoints()
-    row:SetPoint("TOPLEFT", ui.child, "TOPLEFT", 4, -line.y)
+    row:SetPoint("TOPLEFT", ui.child, "TOPLEFT", 4 + (row.bgvSlideX or 0), -line.y)
     if line.index then
         row.stripe:SetShown(line.index % 2 == 0)
     end
     Rebind(row, line)
     Remember(row, line)
+end
+
+-- Rows were painted for the lines at `indexes`, top to bottom: those not seen before begin to slide in,
+-- one after another, and one painted anew on its way (its stats arrived, say) goes on from there.
+function slide.Begin(indexes)
+    local new = {}
+    for _, index in ipairs(indexes) do
+        local key = LineKey(lines[index])
+        if slide.open and not slide.from[key] then
+            new[#new + 1] = key
+            slide.from[key] = slide.clock
+        end
+    end
+    local apart = math.min(slide.APART, slide.SPREAD / math.max(1, #new))
+    for place, key in ipairs(new) do
+        slide.from[key] = slide.clock + (place - 1) * apart
+    end
+    for _, index in ipairs(indexes) do
+        local from = slide.from[LineKey(lines[index])]
+        if from and slide.clock < from + slide.TIME then
+            slide.rows[painted[index]] = from
+            slide.Set(painted[index], math.max(0, (slide.clock - from) / slide.TIME))
+        end
+    end
+    if next(slide.rows) then
+        slide.frame = slide.frame or CreateFrame("Frame", nil, ui.frame)
+        BGV.Utils.Script(slide.frame, "OnUpdate", slide.Step)
+    end
 end
 
 -- Adds a line below the others; the line tables are reused from one layout to the next.
@@ -1670,7 +1771,7 @@ local function AddLine(kind, y, height)
         lines[lineCount] = line
     end
     line.kind, line.y, line.height = kind, y, height
-    line.entry, line.index, line.stats, line.group, line.text = nil, nil, nil, nil, nil
+    line.entry, line.index, line.stats, line.group, line.text, line.character = nil, nil, nil, nil, nil, nil
     return line
 end
 
@@ -1770,14 +1871,24 @@ local function PaintVisible(recheck)
             end
         end
     end
+    if slide.due and lines[first].kind ~= "message" then
+        slide.due, slide.open, slide.from = false, true, {}
+    end
+    local arrived = slide.from and {} or nil
     for index = first, last do
         if not painted[index] then
             local row = PaintLine(lines[index])
             Remember(row, lines[index])
             painted[index] = row
+            if arrived then
+                arrived[#arrived + 1] = index
+            end
         end
     end
     paintedFirst, paintedLast = first, last
+    if arrived then
+        slide.Begin(arrived)
+    end
 end
 
 -- The vault mode's section: one Great Vault slot.
@@ -1905,12 +2016,12 @@ local function PaintDatabaseRail()
             end
             local levelText = info and info.label or L["Item level unknown"]
             local itemLevel = ItemLevelText(info)
-            if itemLevel then
-                levelText = levelText .. " • " .. itemLevel
-            elseif info then
-                levelText = levelText .. " • " .. L["unknown"]
+            local ending = itemLevel and " • " .. itemLevel or info and " • " .. L["unknown"] or ""
+            row.level:SetText(levelText .. ending)
+            -- Too long for the button: a set's level goes without its source, so its item level shows.
+            if info and info.menuLabel and TextWidth(row.level:GetFontString()) > LEFT_W - 60 then
+                row.level:SetText(info.menuLabel .. ending)
             end
-            row.level:SetText(levelText)
             row:Show()
         end
         y = y + size.SOURCE_ROW_H + size.SOURCE_GAP
@@ -1934,10 +2045,53 @@ local function PaintAccent()
     RefreshHeaderFilters()
 end
 
+-- Whether the window shows its rail: one slot's loot and the characters have the whole width.
+local function HasRail()
+    return mode == "database" or mode == "vault" and not solo
+end
+
+-- The views' names in the title bar: the one shown in gold, where a title would be; the others lead there.
+-- Together they keep clear of the button on the right, cut short if they must.
+local function PaintTabs(right)
+    local APART = 20
+    local total = 0
+    for _, tab in ipairs(ui.tabs) do
+        tab.bgvWidth = TextWidth(tab.label)
+        total = total + tab.bgvWidth
+    end
+    local room = ui.frame:GetWidth() - 16 - 42 - (right and right:IsShown() and right:GetWidth() + 16 or 0) - APART * (#ui.tabs - 1)
+    local x = 16
+    for _, tab in ipairs(ui.tabs) do
+        local width = math.max(20, total > room and math.floor(tab.bgvWidth * room / total) or tab.bgvWidth)
+        tab:SetPoint("TOPLEFT", ui.frame, "TOPLEFT", x, 0)
+        tab:SetWidth(width)
+        tab.label:SetWidth(width)
+        tab.underline:Hide()
+        if tab.mode == mode then
+            tab.label:SetTextColor(0.85, 0.65, 0.2)
+        else
+            tab.label:SetTextColor(0.46, 0.46, 0.48)
+        end
+        x = x + width + APART
+    end
+end
+
 local function RefreshModeWidgets()
-    local database = mode == "database"
-    if ui.windowTitle then
-        ui.windowTitle:SetText(database and L["Loot database"] or L["Great Vault loot"])
+    local database, characters = mode == "database", mode == "characters"
+    ui.columnHeader:SetShown(not characters)
+    if characters and not ui.characterHeader then
+        ui.characterHeader = CreateFrame("Frame", nil, ui.frame)
+        ui.characterHeader:SetAllPoints(ui.columnHeader)
+        Pixel(ui.characterHeader, "BACKGROUND", 0.1, 0.1, 0.112, 1):SetAllPoints()
+        local rule = Accent(Pixel(ui.characterHeader, "ARTWORK", 1, 1, 1, 1), 0.45)
+        rule:SetVertexColor(accentColor[1], accentColor[2], accentColor[3], 0.45)
+        rule:SetHeight(1)
+        rule:SetPoint("BOTTOMLEFT")
+        rule:SetPoint("BOTTOMRIGHT")
+        ui.characterHeader.columns = BGV.CharacterPage.CreateHeader(ui.characterHeader)
+    end
+    if ui.characterHeader then
+        ui.characterHeader:SetShown(characters)
     end
     if ui.railTitle then
         ui.railTitle:SetText(database and L["Loot sources"] or L["Contents"])
@@ -1948,14 +2102,41 @@ local function RefreshModeWidgets()
         end
         if ui.classButton then
             ui.classButton:SetText(ClassSpecLabel())
+            ui.classButton:SetWidth(math.max(200, TextWidth(ui.classButton:GetFontString()) + 24))
             ui.classButton:Show()
         end
     else
         if ui.classButton then
             ui.classButton:Hide()
         end
-        BGV.Utils.RefreshLootSpecButton(ui.specButton)
+        if characters then
+            ui.specButton:Hide()
+        else
+            BGV.Utils.RefreshLootSpecButton(ui.specButton)
+        end
     end
+    PaintTabs(database and ui.classButton or ui.specButton)
+end
+
+-- The characters' section, and its lines: a row for each, then what else there is to say.
+local function CharacterSection()
+    local list, summary, notes = BGV.CharacterPage.Model()
+    return { key = "characters", title = L["Characters"], reward = summary, list = list, notes = notes }
+end
+
+local function CharacterLines(section)
+    local y, height = 2, BGV.CharacterPage.RowHeight()
+    for index, character in ipairs(section.list) do
+        local line = AddLine("character", y, height)
+        line.character, line.index, line.text = character, index, character.key
+        y = y + height + 2
+    end
+    y = y + 6
+    for _, note in ipairs(section.notes) do
+        AddLine("message", y, size.ROW_H).text = note
+        y = y + size.ROW_H
+    end
+    return math.max(y + 8, 40)
 end
 
 -- Adds a redraw that took from `started` until now to the load it's part of: a redraw while
@@ -1987,12 +2168,13 @@ function Layout(keepRows)
     end
     local started = type(debugprofilestop) == "function" and debugprofilestop() or nil
     watch.lastLayoutAt = type(GetTime) == "function" and GetTime() or nil
-    local database = mode == "database"
+    local database, characters = mode == "database", mode == "characters"
     pass.lookups = STAT_LOOKUPS_PER_PASS
     pass.spent = 0
     pass.cut = false
     pass.reads = 0
     UpdateMetrics()
+    ui.ApplyBounds()
     PaintAccent()
     RefreshModeWidgets()
     -- The old lines go first, so scrolling back to the top below paints none of them.
@@ -2001,7 +2183,9 @@ function Layout(keepRows)
         ReleaseRows()
     end
     local model, section
-    if database then
+    if characters then
+        section = CharacterSection()
+    elseif database then
         section = DatabaseSection()
     else
         model = BuildModel()
@@ -2011,9 +2195,11 @@ function Layout(keepRows)
     if ui.scroll.bgvKey ~= key then
         JumpScroll(0)
         ui.scroll.bgvKey = key
+        slide.due = true
     end
+    slide.due = slide.due and not BGV.Utils.AnimationsOff()
 
-    local showRail = database or not solo
+    local showRail = HasRail()
     if ui.rail then
         ui.rail:SetShown(showRail)
     end
@@ -2027,7 +2213,7 @@ function Layout(keepRows)
         PaintDatabaseRail()
     else
         HideDatabaseRail()
-        if not solo then
+        if showRail then
             PaintLinks(model)
         end
     end
@@ -2055,10 +2241,18 @@ function Layout(keepRows)
     ui.child:SetWidth(width)
     local rowWidth = width - 8
     listWidth = rowWidth
+    if characters then
+        BGV.CharacterPage.PlaceHeader(ui.characterHeader.columns, rowWidth, 4)
+        ui.child:SetHeight(CharacterLines(section))
+        PaintVisible()
+        slide.due, slide.open = false, false
+        return
+    end
     PlaceHeader(rowWidth)
     local function Continue()
         NoteRedraw(started, keepRows, section and section.pending)
         if not section or not section.pending then
+            slide.due, slide.open = false, false
             ResetWatch()
             return
         end
@@ -2117,7 +2311,7 @@ function Layout(keepRows)
         return
     end
 
-    paintTiers = BGV.Utils.ShowBisTiers()
+    paintTiers = BGV.Utils.BisTiersActive()
     paintSpecs = TierSpecs()
     local y = 2
     local function AddGroup(group, first)
@@ -2212,16 +2406,16 @@ end
 
 local function OpenGearMenu(anchor)
     if MenuUtil and type(MenuUtil.CreateContextMenu) == "function" then
-        MenuUtil.CreateContextMenu(anchor, function(_, root)
+        MenuUtil.CreateContextMenu(anchor, BGV.Utils.Protect("menu", function(_, root)
             root:CreateTitle(L["Gear"])
             for _, option in ipairs(FILTERS) do
-                root:CreateRadio(L[option.label], function()
+                BGV.Utils.MenuRadio(root, L[option.label], function()
                     return filterID == option.id
                 end, function()
                     ApplyFilter(option.id)
                 end)
             end
-        end)
+        end))
         return
     end
     -- No menu API: step to the next slot.
@@ -2238,11 +2432,11 @@ end
 -- with at least one of them.
 local function OpenStatMenu(anchor)
     if MenuUtil and type(MenuUtil.CreateContextMenu) == "function" then
-        MenuUtil.CreateContextMenu(anchor, function(_, root)
+        MenuUtil.CreateContextMenu(anchor, BGV.Utils.Protect("menu", function(_, root)
             root:CreateTitle(L["Secondary stats"])
             for _, stat in ipairs(SECONDARY_STATS) do
                 local id = stat.id
-                root:CreateCheckbox(StatName(stat), function()
+                BGV.Utils.MenuCheckbox(root, StatName(stat), function()
                     return statFilter[id] == true
                 end, function()
                     statFilter[id] = not statFilter[id] or nil
@@ -2252,11 +2446,11 @@ local function OpenStatMenu(anchor)
                 end)
             end
             root:CreateDivider()
-            root:CreateButton(L["Clear"], function()
+            root:CreateButton(L["Clear"], BGV.Utils.Protect("menu", function()
                 statFilter = {}
                 ApplyStatFilter()
-            end)
-        end)
+            end))
+        end))
         return
     end
     -- No menu API: cycle through no filter and each single stat.
@@ -2287,15 +2481,15 @@ local function CreateHeaderFilter(label, onClick, describe)
     button.text = BGV.Utils.FontString(button, "OVERLAY", "NormalSmall")
     button.text:SetPoint("CENTER", button, "CENTER", 0, 0)
     button.text:SetWordWrap(false)
-    button:SetScript("OnClick", onClick)
-    button:SetScript("OnEnter", function(self)
+    BGV.Utils.Script(button, "OnClick", onClick)
+    BGV.Utils.Script(button, "OnEnter", function(self)
         if GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             describe(GameTooltip)
             GameTooltip:Show()
         end
     end)
-    button:SetScript("OnLeave", function()
+    BGV.Utils.Script(button, "OnLeave", function()
         if GameTooltip then
             GameTooltip:Hide()
         end
@@ -2340,7 +2534,7 @@ local function CreateSearchBox(label)
         end
     end
     clear:Hide()
-    clear:SetScript("OnClick", function()
+    BGV.Utils.Script(clear, "OnClick", function()
         box:SetText("")
         box:ClearFocus()
     end)
@@ -2351,7 +2545,7 @@ local function CreateSearchBox(label)
         JumpScroll(0)
         Layout()
     end
-    box:SetScript("OnTextChanged", function(self)
+    BGV.Utils.Script(box, "OnTextChanged", function(self)
         local typed = self:GetText() or ""
         self.hint:SetShown(typed == "" and not self:HasFocus())
         clear:SetShown(typed ~= "")
@@ -2364,25 +2558,25 @@ local function CreateSearchBox(label)
         token = token + 1
         local mine = token
         if C_Timer and type(C_Timer.After) == "function" then
-            C_Timer.After(0.25, function()
+            C_Timer.After(0.25, BGV.Utils.Protect("loot search", function()
                 if mine == token then
                     Redraw()
                 end
-            end)
+            end))
         else
             Redraw()
         end
     end)
-    box:SetScript("OnEditFocusGained", function(self)
+    BGV.Utils.Script(box, "OnEditFocusGained", function(self)
         self.hint:Hide()
     end)
-    box:SetScript("OnEditFocusLost", function(self)
+    BGV.Utils.Script(box, "OnEditFocusLost", function(self)
         self.hint:SetShown((self:GetText() or "") == "")
     end)
-    box:SetScript("OnEscapePressed", function(self)
+    BGV.Utils.Script(box, "OnEscapePressed", function(self)
         self:ClearFocus()
     end)
-    box:SetScript("OnEnterPressed", function(self)
+    BGV.Utils.Script(box, "OnEnterPressed", function(self)
         self:ClearFocus()
     end)
     return box
@@ -2445,7 +2639,7 @@ local function OpenLevelMenu(anchor, sourceID)
         end
         return
     end
-    MenuUtil.CreateContextMenu(anchor, function(_, root)
+    MenuUtil.CreateContextMenu(anchor, BGV.Utils.Protect("menu", function(_, root)
         root:CreateTitle(L["Vault reward item level"])
         local lastFrom
         for _, info in ipairs(levels) do
@@ -2456,7 +2650,7 @@ local function OpenLevelMenu(anchor, sourceID)
                 root:CreateTitle(L[TIER_FROM_TITLES[info.from] or info.from])
             end
             local text = (info.menuLabel or info.label) .. "  |cff8a8a8e" .. (itemLevel or L["unknown"]) .. "|r"
-            local radio = root:CreateRadio(text, function()
+            local radio = BGV.Utils.MenuRadio(root, text, function()
                 return db.levels[sourceID] == level
             end, function()
                 Pick(level)
@@ -2465,7 +2659,7 @@ local function OpenLevelMenu(anchor, sourceID)
                 radio:SetEnabled(false)
             end
         end
-    end)
+    end))
 end
 
 -- Class (or all classes), then spec or all specs, laid out like the Adventure Guide's loot filter.
@@ -2482,16 +2676,16 @@ local function OpenClassMenu(anchor)
         SetDatabaseClass(db.classID, nextSpec)
         return
     end
-    MenuUtil.CreateContextMenu(anchor, function(_, root)
+    MenuUtil.CreateContextMenu(anchor, BGV.Utils.Protect("menu", function(_, root)
         local classMenu = root:CreateButton(BGV.Utils.GameText("CLASS", "Class"))
-        classMenu:CreateRadio(AllClassesText(), function()
+        BGV.Utils.MenuRadio(classMenu, AllClassesText(), function()
             return db.classID == 0
         end, function()
             SetDatabaseClass(0, 0)
         end)
         for _, class in ipairs(BGV.Utils.Classes()) do
             local classID = class.id
-            classMenu:CreateRadio(BGV.Utils.ClassColorText(class.file, class.name), function()
+            BGV.Utils.MenuRadio(classMenu, BGV.Utils.ClassColorText(class.file, class.name), function()
                 return db.classID == classID
             end, function()
                 SetDatabaseClass(classID, 0)
@@ -2505,18 +2699,18 @@ local function OpenClassMenu(anchor)
         root:CreateTitle(BGV.Utils.ClassColorText(class.file, class.name))
         for _, spec in ipairs(BGV.Utils.ClassSpecs(db.classID)) do
             local specID = spec.id
-            root:CreateRadio(spec.name, function()
+            BGV.Utils.MenuRadio(root, spec.name, function()
                 return db.specID == specID
             end, function()
                 SetDatabaseClass(db.classID, specID)
             end)
         end
-        root:CreateRadio(L["All specs"], function()
+        BGV.Utils.MenuRadio(root, L["All specs"], function()
             return (db.specID or 0) == 0
         end, function()
             SetDatabaseClass(db.classID, 0)
         end)
-    end)
+    end))
 end
 
 -- ids: list of "CRIT", "HASTE", "MASTERY", "VERSATILITY" (empty clears the filter).
@@ -2526,6 +2720,21 @@ function BGV.LootTable.SetStatFilter(ids)
         statFilter[id] = true
     end
     ApplyStatFilter()
+end
+
+-- The narrowest the window goes: the columns widen with the text, and an item's name keeps some room.
+function ui.ApplyBounds()
+    local least = math.max(840, LEFT_W + NAME_X + 168 + size.TIER_W + size.LEVEL_W + size.STATS_W + size.SLOT_W)
+    if ui.leastWidth == least then
+        return
+    end
+    ui.leastWidth = least
+    if ui.frame.SetResizeBounds then
+        ui.frame:SetResizeBounds(least, 400, 1400, 900)
+    end
+    if (ui.frame:GetWidth() or least) < least then
+        ui.frame:SetWidth(least)
+    end
 end
 
 local function Build()
@@ -2541,9 +2750,6 @@ local function Build()
     ui.frame:SetMovable(true)
     ui.frame:EnableMouse(true)
     ui.frame:SetResizable(true)
-    if ui.frame.SetResizeBounds then
-        ui.frame:SetResizeBounds(840, 400, 1400, 900)
-    end
     ui.frame:Hide()
     -- Flat, like the settings panel: a soft shadow, a dark body with a 1px border, and a title
     -- bar with a thin gold rule.
@@ -2567,23 +2773,58 @@ local function Build()
     titleRule:SetPoint("TOPLEFT", titleBar, "BOTTOMLEFT", 0, 0)
     titleRule:SetPoint("TOPRIGHT", titleBar, "BOTTOMRIGHT", 0, 0)
 
-    local title = BGV.Utils.FontString(ui.frame, "OVERLAY", "Normal")
-    title:SetPoint("TOPLEFT", 16, -14)
-    title:SetText(L["Great Vault loot"])
-    title:SetTextColor(0.85, 0.65, 0.2)
-    ui.windowTitle = title
-
+    local function Drags(handle)
+        handle:RegisterForDrag("LeftButton")
+        BGV.Utils.Script(handle, "OnDragStart", function()
+            ui.frame:StartMoving()
+        end)
+        BGV.Utils.Script(handle, "OnDragStop", function()
+            ui.frame:StopMovingOrSizing()
+        end)
+    end
     local drag = CreateFrame("Button", nil, ui.frame)
     drag:SetPoint("TOPLEFT")
     drag:SetPoint("TOPRIGHT", -180, 0)
     drag:SetHeight(40)
-    drag:RegisterForDrag("LeftButton")
-    drag:SetScript("OnDragStart", function()
-        ui.frame:StartMoving()
-    end)
-    drag:SetScript("OnDragStop", function()
-        ui.frame:StopMovingOrSizing()
-    end)
+    Drags(drag)
+
+    -- The views' names (PaintTabs), over the strip that drags the window; they drag it too.
+    ui.tabs = {}
+    for index, view in ipairs({
+        { "vault", L["Great Vault loot"] }, { "database", L["Loot database"] }, { "characters", L["Characters"] },
+    }) do
+        local tab = CreateFrame("Button", nil, ui.frame)
+        tab.mode = view[1]
+        tab:SetHeight(40)
+        tab:SetFrameLevel(drag:GetFrameLevel() + 2)
+        Drags(tab)
+        tab.label = BGV.Utils.FontString(tab, "OVERLAY", "Normal")
+        tab.label:SetPoint("TOPLEFT", 0, -14)
+        tab.label:SetJustifyH("LEFT")
+        tab.label:SetWordWrap(false)
+        tab.label:SetText(view[2])
+        tab.underline = Pixel(tab, "OVERLAY", 0.96, 0.96, 0.96, 0.7)
+        tab.underline:SetHeight(1)
+        tab.underline:SetPoint("TOPLEFT", tab.label, "BOTTOMLEFT", 0, -1)
+        tab.underline:SetPoint("TOPRIGHT", tab.label, "BOTTOMRIGHT", 0, -1)
+        tab.underline:Hide()
+        BGV.Utils.Script(tab, "OnEnter", function(self)
+            if self.mode ~= mode then
+                self.label:SetTextColor(0.96, 0.96, 0.96)
+                self.underline:Show()
+            end
+        end)
+        BGV.Utils.Script(tab, "OnLeave", function(self)
+            self.underline:Hide()
+            if self.mode ~= mode then
+                self.label:SetTextColor(0.46, 0.46, 0.48)
+            end
+        end)
+        BGV.Utils.Script(tab, "OnClick", function(self)
+            BGV.LootTable.ShowView(self.mode)
+        end)
+        ui.tabs[index] = tab
+    end
 
     -- A flat close button: two thin crossed lines, red glow on hover.
     local close = CreateFrame("Button", nil, ui.frame)
@@ -2601,17 +2842,17 @@ local function Build()
         end
         cross[index] = line
     end
-    close:SetScript("OnEnter", function()
+    BGV.Utils.Script(close, "OnEnter", function()
         for _, line in ipairs(cross) do
             line:SetVertexColor(1, 1, 1, 1)
         end
     end)
-    close:SetScript("OnLeave", function()
+    BGV.Utils.Script(close, "OnLeave", function()
         for _, line in ipairs(cross) do
             line:SetVertexColor(0.62, 0.62, 0.65, 1)
         end
     end)
-    close:SetScript("OnClick", function()
+    BGV.Utils.Script(close, "OnClick", function()
         ui.frame:Hide()
     end)
 
@@ -2621,7 +2862,7 @@ local function Build()
     -- Database mode: the class and spec to list loot for, in the loot spec button's place.
     ui.classButton = BGV.Utils.CreateFlatButton(ui.frame, 200, 22)
     ui.classButton:SetPoint("TOPRIGHT", -42, -9)
-    ui.classButton:SetScript("OnClick", function(self)
+    BGV.Utils.Script(ui.classButton, "OnClick", function(self)
         OpenClassMenu(self)
     end)
     ui.classButton:Hide()
@@ -2665,17 +2906,17 @@ local function Build()
         row.fill:Hide()
         row.label = BGV.Utils.FontString(row, "OVERLAY", "Highlight")
         row.label:SetPoint("TOPLEFT", row, "TOPLEFT", 30, -6)
-        row.label:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+        row.label:SetPoint("RIGHT", row, "RIGHT", 4, 0)
         row.label:SetJustifyH("LEFT")
         row.label:SetWordWrap(false)
         row.level = BGV.Utils.CreateFlatButton(row, 120, 20)
         row.level:SetPoint("TOPLEFT", row, "TOPLEFT", 12, -26)
         row.level:SetPoint("RIGHT", row, "RIGHT", -8, 0)
         local sourceID = source.id
-        row:SetScript("OnClick", function()
+        BGV.Utils.Script(row, "OnClick", function()
             ToggleDatabaseSource(sourceID)
         end)
-        row.level:SetScript("OnClick", function(self)
+        BGV.Utils.Script(row.level, "OnClick", function(self)
             OpenLevelMenu(self, sourceID)
         end)
         row:Hide()
@@ -2727,14 +2968,14 @@ local function Build()
         local hover = CreateFrame("Frame", nil, ui.columnHeader)
         hover:SetAllPoints(label)
         hover:EnableMouse(true)
-        hover:SetScript("OnEnter", function(self)
+        BGV.Utils.Script(hover, "OnEnter", function(self)
             if GameTooltip and label:IsShown() and label:IsTruncated() then
                 GameTooltip:SetOwner(self, "ANCHOR_TOP")
                 GameTooltip:SetText(L[column[2]])
                 GameTooltip:Show()
             end
         end)
-        hover:SetScript("OnLeave", function()
+        BGV.Utils.Script(hover, "OnLeave", function()
             if GameTooltip then
                 GameTooltip:Hide()
             end
@@ -2812,7 +3053,7 @@ local function Build()
         grab:SetScript("OnUpdate", nil)
         thumb:SetWidth(grab:IsMouseOver() and 5 or 3)
     end
-    grab:SetScript("OnMouseDown", function(_, button)
+    BGV.Utils.Script(grab, "OnMouseDown", function(_, button)
         if button ~= "LeftButton" or not thumb:IsShown() then
             return
         end
@@ -2824,7 +3065,7 @@ local function Build()
             DragTo(pointer - dragFrom)
         end
         thumb:SetWidth(5)
-        grab:SetScript("OnUpdate", function()
+        BGV.Utils.Script(grab, "OnUpdate", function()
             if not IsMouseButtonDown("LeftButton") then
                 StopDrag()
                 return
@@ -2832,23 +3073,26 @@ local function Build()
             DragTo(PointerFromTop() - dragFrom)
         end)
     end)
-    grab:SetScript("OnMouseUp", StopDrag)
-    grab:SetScript("OnEnter", function()
+    BGV.Utils.Script(grab, "OnMouseUp", StopDrag)
+    BGV.Utils.Script(grab, "OnEnter", function()
         thumb:SetWidth(5)
     end)
-    grab:SetScript("OnLeave", function()
+    BGV.Utils.Script(grab, "OnLeave", function()
         if not dragFrom then
             thumb:SetWidth(3)
         end
     end)
-    ui.scroll:SetScript("OnScrollRangeChanged", function()
+    BGV.Utils.Script(ui.scroll, "OnScrollRangeChanged", function()
         UpdateScrollThumb()
     end)
-    ui.scroll:SetScript("OnVerticalScroll", function()
+    BGV.Utils.Script(ui.scroll, "OnVerticalScroll", function(self)
         UpdateScrollThumb()
+        if self:GetVerticalScroll() > 0 then
+            slide.Finish()
+        end
         PaintVisible()
     end)
-    ui.scroll:SetScript("OnSizeChanged", function()
+    BGV.Utils.Script(ui.scroll, "OnSizeChanged", function()
         PaintVisible()
     end)
     -- The wheel glides the list to its target; the glide's OnUpdate runs only while it moves.
@@ -2870,11 +3114,11 @@ local function Build()
             ShowTipUnderPointer()
         end
     end
-    ui.scroll:SetScript("OnMouseWheel", function(self, delta)
+    BGV.Utils.Script(ui.scroll, "OnMouseWheel", function(self, delta)
         local maxScroll = self:GetVerticalScrollRange() or 0
         local target = (scrollTarget or self:GetVerticalScroll()) - delta * 64
         scrollTarget = math.max(0, math.min(maxScroll, target))
-        self:SetScript("OnUpdate", Glide)
+        BGV.Utils.Script(self, "OnUpdate", Glide)
     end)
 
     local sizer = CreateFrame("Button", nil, ui.frame)
@@ -2883,20 +3127,22 @@ local function Build()
     sizer:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     sizer:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     sizer:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-    sizer:SetScript("OnMouseDown", function()
+    BGV.Utils.Script(sizer, "OnMouseDown", function()
         ui.frame:StartSizing("BOTTOMRIGHT")
     end)
-    sizer:SetScript("OnMouseUp", function()
+    BGV.Utils.Script(sizer, "OnMouseUp", function()
         ui.frame:StopMovingOrSizing()
         Layout()
     end)
 
-    ui.frame:SetScript("OnShow", function()
+    BGV.Utils.Script(ui.frame, "OnShow", function()
+        slide.due = true
         Layout()
     end)
     -- The database's reads are only kept while it's open, and so is its list (it can be hundreds of
     -- entries for all classes).
-    ui.frame:HookScript("OnHide", function()
+    BGV.Utils.AddScript(ui.frame, "OnHide", function()
+        slide.Finish()
         if mode == "database" then
             ReleaseRows()
             grouped = {}
@@ -2923,7 +3169,7 @@ local function Build()
         return type(InCombatLockdown) == "function" and InCombatLockdown() == true
     end
     ui.frame:EnableKeyboard(false)
-    ui.frame:HookScript("OnShow", function(self)
+    BGV.Utils.AddScript(ui.frame, "OnShow", function(self)
         if InCombat() then
             self:EnableKeyboard(false)
         else
@@ -2931,7 +3177,7 @@ local function Build()
             self:EnableKeyboard(true)
         end
     end)
-    ui.frame:SetScript("OnKeyDown", function(self, key)
+    BGV.Utils.Script(ui.frame, "OnKeyDown", function(self, key)
         if key == "ESCAPE" and not InCombat() then
             self:SetPropagateKeyboardInput(false)
             self:Hide()
@@ -2956,21 +3202,10 @@ local function Build()
 end
 
 local function PlaceHeaders()
-    if not ui.headerTitle then
-        return
-    end
+    local rail = HasRail()
     ui.headerTitle:ClearAllPoints()
-    if solo then
-        ui.headerTitle:SetPoint("TOPLEFT", ui.frame, "TOPLEFT", 16, -46)
-        if ui.rail and ui.rail.divider then
-            ui.rail.divider:Hide()
-        end
-    else
-        ui.headerTitle:SetPoint("TOPLEFT", ui.frame, "TOPLEFT", LEFT_W + 20, -46)
-        if ui.rail and ui.rail.divider then
-            ui.rail.divider:Show()
-        end
-    end
+    ui.headerTitle:SetPoint("TOPLEFT", ui.frame, "TOPLEFT", rail and LEFT_W + 20 or 16, -46)
+    ui.rail.divider:SetShown(rail)
 end
 
 -- Shows the window laid out once: showing it lays it out (OnShow), so only one already open
@@ -2984,25 +3219,59 @@ local function ShowLaidOut(window)
     window:Raise()
 end
 
-function BGV.LootTable.Show(slot)
+-- Shows one of the window's views. The database's reads are only kept while it's shown.
+local function Open(view)
     local window = Build()
-    if mode == "database" and BGV.Rewards and type(BGV.Rewards.ClearDatabase) == "function" then
+    if mode == "database" and view ~= "database" and BGV.Rewards and type(BGV.Rewards.ClearDatabase) == "function" then
         BGV.Rewards.ClearDatabase()
     end
-    mode = "vault"
+    mode = view
     itemCache = {}
     BGV.ItemLinks.Clear()
     ResetWatch()
-    local category = CategoryFor(slot)
-    solo = category ~= nil
-    if category then
-        selectedKey = SlotKey(category, slot)
-    else
-        selectedKey = nil
+    if view == "database" and not BGV.Utils.IsUsableNumber(db.classID) then
+        db.classID = BGV.Utils.PlayerClassID()
+        db.specID = BGV.Utils.LootSpecID() or 0
     end
     PlaceHeaders()
     JumpScroll(0)
     ShowLaidOut(window)
+end
+
+function BGV.LootTable.Show(slot)
+    local category = CategoryFor(slot)
+    solo = category ~= nil
+    selectedKey = category and SlotKey(category, slot) or nil
+    Open("vault")
+end
+
+-- A tab in the title bar: that view, the loot table with all of its slots and the last one chosen.
+function BGV.LootTable.ShowView(view)
+    if view == mode and HasRail() == (view ~= "characters") then
+        return
+    end
+    solo = false
+    Open(view)
+end
+
+function BGV.LootTable.ShowCharacters()
+    solo = false
+    Open("characters")
+end
+
+function BGV.LootTable.ToggleCharacters()
+    if ui.frame and ui.frame:IsShown() and mode == "characters" then
+        ui.frame:Hide()
+        return
+    end
+    BGV.LootTable.ShowCharacters()
+end
+
+-- What's listed of the characters may have changed (Characters.lua, the settings).
+function BGV.LootTable.RefreshCharacters()
+    if mode == "characters" and ui.frame and ui.frame:IsShown() then
+        Layout()
+    end
 end
 
 -- Repaints an open table (the accent color changed in the settings).
@@ -3029,19 +3298,8 @@ function BGV.LootTable.Toggle()
 end
 
 function BGV.LootTable.ShowDatabase()
-    local window = Build()
-    mode = "database"
     solo = false
-    itemCache = {}
-    BGV.ItemLinks.Clear()
-    ResetWatch()
-    if not BGV.Utils.IsUsableNumber(db.classID) then
-        db.classID = BGV.Utils.PlayerClassID()
-        db.specID = BGV.Utils.LootSpecID() or 0
-    end
-    PlaceHeaders()
-    ScrollTop()
-    ShowLaidOut(window)
+    Open("database")
 end
 
 function BGV.LootTable.ToggleDatabase()

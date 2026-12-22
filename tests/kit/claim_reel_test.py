@@ -154,4 +154,45 @@ check(selects() == after_raid and pending,
 icons, pending = rewards.ClaimIcons(mplus_info, 0, rewards.NewReadBudget(0))
 check(selects() > after_raid, "a new budget: it reads again")
 
+# --- read ahead of the reveal (Rewards.ReadAhead): one dungeon or raid a call; what the reveal then asks for is
+# there, the same as read on the spot, though every other list was dropped as the rewards were rolled ------
+SLOTS = [{"type": raid_type, "index": 1, "level": 16}, {"type": raid_type, "index": 2, "level": 15},
+         {"type": mplus_type, "index": 1, "level": 10, "activityTierID": 256},
+         {"type": mplus_type, "index": 2, "level": 0, "activityTierID": 900},
+         {"type": world_type, "index": 1, "level": 8, "activityTierID": 249}]
+
+
+def selected(run):
+    return sum(run.M.CallCount(owner, "EJ_SelectInstance") for owner in ("addon", "client", "ag"))
+
+
+def reels(run):
+    return [settle(run, run.lua.table_from(slot), item_named(run, "Voidspire B4 Cloak"))[0] for slot in SLOTS]
+
+
+plain, early = scenarios.Run(False), scenarios.Run(False)
+plain.boot()
+early.boot()
+rewards, model = early.H.BGV.Rewards, early.M
+slots = early.lua.table_from([early.lua.table_from(slot) for slot in SLOTS])
+calls, most, more = 0, 0, True
+while more and calls < 200:
+    before = selected(early)
+    more = rewards.ReadAhead(slots)
+    most = max(most, selected(early) - before)
+    calls += 1
+    model.Run(0.3)
+check(not more, "read ahead: it comes to an end, after %d calls" % calls)
+check(most <= 3, "read ahead: one instance a call (selected, then the journal's own put back): %d" % most)
+rewards.InvalidateIcons()
+before = selected(early)
+ready = reels(early)
+check(selected(early) == before, "read ahead: the reveal reads nothing: %d" % (selected(early) - before))
+check(ready == reels(plain) and all(len(reel) >= 4 for reel in ready), "read ahead: the same reels as read on the spot: %s" % [len(r) for r in ready])
+print("read ahead: %d calls, at most %d journal selections in one; the reels: %s items" % (calls, most, [len(r) for r in ready]))
+check(rewards.ReadAhead(slots) is False, "read ahead: asked again, there's nothing left")
+rewards.DropAhead()
+rewards.InvalidateIcons()
+check(rewards.ReadAhead(slots) is True, "dropped once a reward was chosen: it would read again")
+
 print("claim reel checks passed" if fails == 0 else "%d claim reel checks failed" % fails)

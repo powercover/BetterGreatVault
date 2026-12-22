@@ -3,3 +3,6 @@
 tests/kit/suite_logs/
 __pycache__/
 tests/kit/bis/markup.txt
+tests/kit/client_data/
+# drawn by the renderer
+tests/kit/render/out/

@@ -114,6 +114,10 @@ local function CaseDriver()
   end
 end
 assert(loadfile("CaseStyles.lua"))("BetterGreatVault", BGV)
+assert(loadfile("CaseExtras.lua"))("BetterGreatVault", BGV)
+-- nothing has changed since the last visit here (changes_test.py plays that)
+BGV.Characters = { Shown = function() return nil end, SlotKey = function() return nil end }
+assert(loadfile("Changes.lua"))("BetterGreatVault", BGV)
 assert(loadfile("UI.lua"))("BetterGreatVault", BGV)
 local UI = BGV.UI
 
@@ -149,8 +153,8 @@ local completeBar, lockedBar = SkinBar(complete), SkinBar(locked)
 local completeCard, lockedCard = SkinCard(complete), SkinCard(locked)
 local otherChild = CreateFrame("Frame", nil, complete)
 
-UI.Apply(complete, { unlocked = true, source = {} })
-UI.Apply(locked, { unlocked = false, source = {} })
+UI.Apply(complete, { unlocked = true, progress = 8, threshold = 8, source = {} })
+UI.Apply(locked, { unlocked = false, progress = 3, threshold = 8, source = {} })
 do
   local open, shut = complete.bgvProgress.points[1], locked.bgvProgress.points[1]
   check(open and open[2] == complete and open[3] == "LEFT", "an unlocked slot's caption is in its middle")
@@ -173,7 +177,7 @@ local function Brown(frame)
   end
   return false
 end
-UI.Apply(complete, { unlocked = true, source = {} })
+UI.Apply(complete, { unlocked = true, progress = 8, threshold = 8, source = {} })
 local fx = complete.bgvFX
 check(fx and fx.topDoor and fx.bottomDoor, "the slot has its gates")
 check(not complete.Background.shown and locked.Background.shown, "a completed slot's card is down under the gates; a locked slot keeps its own")
@@ -181,10 +185,10 @@ check(not complete.Background.shown and locked.Background.shown, "a completed sl
 do
   local skinned = Slot()
   skinned.Background:SetAlpha(0)
-  UI.Apply(skinned, { unlocked = false, source = {} })
+  UI.Apply(skinned, { unlocked = false, progress = 3, threshold = 8, source = {} })
   UI.Clear(skinned)
   check(skinned.Background.alpha == 0 and skinned.Background.shown, "a card a skin hid stays as the skin left it on a slot the addon doesn't hold")
-  UI.Apply(skinned, { unlocked = true, source = {} })
+  UI.Apply(skinned, { unlocked = true, progress = 8, threshold = 8, source = {} })
   check(not skinned.Background.shown and skinned.Background.alpha == 0, "the addon's slot: hidden, the skin's alpha left alone")
   UI.Clear(skinned)
   check(skinned.Background.shown and skinned.Background.alpha == 0, "let go: shown again, still as the skin left it")
@@ -192,7 +196,7 @@ end
 check(not Brown(fx.topDoor) and not Brown(fx.bottomDoor), "no backing fill behind the animated gates")
 check(fx.topDoor.backing == nil and fx.bottomDoor.backing == nil, "no backing textures on the animated gates")
 BetterGreatVaultDB.disableAnimations = true
-UI.Apply(complete, { unlocked = true, source = {} })
+UI.Apply(complete, { unlocked = true, progress = 8, threshold = 8, source = {} })
 local closed = complete.bgvClosed
 check(closed and closed.shown and closed.topDoor.face.atlas == "evergreen-weeklyrewards-reward-unlocked", "still gates show the slot's face")
 check(not Brown(closed.topDoor) and not Brown(closed.bottomDoor) and closed.topDoor.backing == nil, "no backing fill behind the still gates")
@@ -214,6 +218,9 @@ WeeklyRewardsMixin = {
 }
 local mixinRefresh = WeeklyRewardsMixin.Refresh
 for name, method in pairs(WeeklyRewardsMixin) do vault[name] = method end
+-- shown, the game runs the window's script, Blizzard's own first and then the hooks on it
+vault.scripts.OnShow = function(self) self:OnShow() end
+local function ShowVault() vault.scripts.OnShow(vault) end
 vault.level = 100
 vault.Blackout = CreateFrame("Frame", nil, vault)
 vault.Blackout.level = 1000
@@ -262,9 +269,9 @@ check(plainCollect.bgvGlow == nil and plainCollect.SelectedTexture.shown and (pl
 local fresh = Slot()
 vault.Activities = { fresh }
 vault.shown = true
-BGV.GreatVault.GetSnapshot = function() return { { type = 1, index = 1, unlocked = true, source = {} } } end
+BGV.GreatVault.GetSnapshot = function() return { { type = 1, index = 1, unlocked = true, progress = 8, threshold = 8, source = {} } } end
 vault.GetActivityFrame = function() return fresh end
-vault:OnShow()
+ShowVault()
 check(fresh.bgvSlot and fresh.bgvSlot.unlocked, "the show applies the addon's slot")
 local lateBar, lateCard = SkinBar(fresh), SkinCard(fresh) -- the skin's pass, a frame later
 check(vault.bgvSkinQueued == true, "a sync queued for after the skin's pass")
@@ -274,7 +281,7 @@ check(#timers == queued, "a refresh in the same frame doesn't queue another")
 RunTimers()
 check(not Seen(lateBar) and not Seen(lateCard), "card and bar made after the show are gone on an unlocked slot")
 lateCard:Show()
-vault:OnShow()
+ShowVault()
 RunTimers()
 check(not Seen(lateBar) and not Seen(lateCard) and vault.bgvSkinQueued == nil, "later shows keep them gone")
 
@@ -295,7 +302,7 @@ end
 do
   local s = Slot()
   s.CompletedIcon = s:CreateTexture()
-  UI.Apply(s, { unlocked = true, source = {} })
+  UI.Apply(s, { unlocked = true, progress = 8, threshold = 8, source = {} })
   check(s.bgvHit and s.bgvHit.shown and s.Threshold.alpha == 0, "applied: the addon's slot")
   UI.Clear(s)
   check(s.bgvSlot == nil and not s.bgvHit.shown and s.Threshold.shown and s.Threshold.alpha == 1 and s.CompletedIcon.alpha == 1,
@@ -333,7 +340,7 @@ lootSpec = 577
 UI.RefreshOpenFrame()
 check(vault.bgvShellReady == nil, "a change while the vault is closed: laid out afresh when it shows")
 vault.shown = true
-vault:OnShow()
+ShowVault()
 local specLabel = specButton:GetFontString().text
 check(vault.bgvShellReady == true and specLabel and specLabel:find("Havoc", 1, true),
   "shown again: the loot spec button names the new spec: " .. tostring(specLabel))
@@ -347,8 +354,8 @@ done.CompletedActivityAnim = Widget("AnimationGroup", done)
 done.CompletedActivityAnim.Stop = function(self) self.stopped = (self.stopped or 0) + 1 end
 local function PlayDone() done.CompletedActivityAnim.scripts.OnPlay(done.CompletedActivityAnim) end
 vault.Activities = { fresh, done, open }
-UI.Apply(done, { unlocked = true, source = {} })
-UI.Apply(open, { unlocked = false, source = {} })
+UI.Apply(done, { unlocked = true, progress = 8, threshold = 8, source = {} })
+UI.Apply(open, { unlocked = false, progress = 3, threshold = 8, source = {} })
 done.CompletedIcon:Show()
 check(not Seen(done.CompletedIcon), "progress week: Blizzard's checkmark stays down on the addon's slot")
 local stops = done.CompletedActivityAnim.stopped or 0
@@ -361,7 +368,7 @@ done.RewardGenerated.shown = false
 vault.slotRefresh = { function() done.CompletedIcon:Show() end, PlayDone, function() open.CompletedIcon:Hide() end,
   function() done.RewardGenerated:Show() end }
 RunTimers()
-vault:OnShow()
+ShowVault()
 check(vault.bgvSkinQueued == true, "claim week: the skin's late card is synced too")
 check(done.RewardGenerated.shown, "claim week: Blizzard's sheen as rewards appear isn't cut")
 check((done.CompletedActivityAnim.stopped or 0) == stops + 1, "claim week: Blizzard's checkmark animation plays")
@@ -418,11 +425,22 @@ do
   vault.slotRefresh, vault.selectedActivity, vault.awayWithRewards = nil, nil, false
   vault.shown = true
   r1.displayed = "dbA" -- r2's item still loading
+  local skinned = SkinCard(r2)
+  GameTooltip.weekly, GameTooltip.SetWeeklyReward = nil, function(self, id) self.weekly = id end
   vault:Refresh()
   check(r1.bgvFX and r1.bgvFX.shown and r1.bgvFX.phase == "closed" and not r1.bgvClaim, "an item still loading: the rewards wait, shut")
   check(r2.bgvFX and r2.bgvFX.shown and r2.bgvFX.phase == "closed", "the loading one is shut too")
   check(#timers > 0, "and it looks again shortly")
+  check(not Seen(skinned) and not r2.Background.shown, "loading: no card of a skin's or Blizzard's round the shut gates")
+  check(r1.bgvHit.shown and r2.bgvHit.shown, "loading: the slot's hit area lies over Blizzard's reward button")
+  r2.bgvHit.scripts.OnEnter(r2.bgvHit)
+  check(GameTooltip.weekly == nil and r2.bgvFX.phase == "closed", "loading: pointing at it gives nothing away")
   r2.displayed = "dbB"
+  r2.bgvHit.IsMouseOver = function() return true end
+  RunSomeTimers()
+  check(GameTooltip.weekly == "dbB", "still pointed at as it opens: its reward's tooltip, " .. tostring(GameTooltip.weekly))
+  r2.bgvHit.IsMouseOver = nil
+  r2.bgvHit.scripts.OnLeave(r2.bgvHit)
   RunSomeTimers()
   check(r1.bgvClaim and r1.bgvClaim.itemDBID == "dbA" and r1.bgvClaim.icon == 5000 + 9001, "loaded: the slot holds Blizzard's pick, not its other item")
   check(r1.bgvFX.phase == "opening" and r2.bgvFX.phase == "opening", "they open together")
@@ -430,7 +448,6 @@ do
   check(plain.ItemFrame.alpha == nil or plain.ItemFrame.alpha == 1, "a slot without a reward keeps its button")
   check(r1.bgvFX.icons and #r1.bgvFX.icons >= 8, "the reel spins through the vault's rewards")
   check(not plain.bgvClaim and not (plain.bgvFX and plain.bgvFX.shown), "a slot without a reward stays Blizzard's")
-  GameTooltip.SetWeeklyReward = function(self, id) self.weekly = id end
   r1.bgvHit.scripts.OnEnter(r1.bgvHit)
   check(GameTooltip.weekly == "dbA", "hovering a reward: its own tooltip")
   check(r1.bgvHit.scripts.OnUpdate ~= nil, "compared with your gear while hovered")
@@ -478,7 +495,7 @@ do
   vault.scripts.OnHide(vault)
   check(not r1.bgvClaim and not BGV.Case.HasClaim(r1) and not r1.bgvFX.shown, "the vault closed: back to Blizzard's")
   check(r1.ItemFrame.alpha == 1 and r2.ItemFrame.alpha == 1, "the vault closed: Blizzard's reward buttons are back")
-  check(r1.Background.shown, "the vault closed: Blizzard's card is back")
+  check(r1.Background.shown and Seen(skinned), "the vault closed: Blizzard's card is back, or a skin's")
   r2:SetSelectionState(2)
   check(r2.UnselectedFrame.shown, "the vault closed: Blizzard's selection art is Blizzard's again")
   check(r1.Threshold.shown and r1.Progress.shown, "the vault closed: Blizzard's captions are back")
@@ -531,9 +548,11 @@ do
   r1.displayed, r2.displayed = "dbA", nil
   vault:Refresh()
   check(r1.bgvFX.phase == "closed" and r1.bgvFX.shown, "waiting on a slow item")
+  check(r1.bgvHit.shown and r2.bgvHit.shown, "opened again while loading: the hit area is back over Blizzard's reward button")
   clock = clock + 3
   check(RunSomeTimers(), "a slow item: the retries end")
   check(r1.bgvClaim and r1.bgvFX.phase == "opening" and not r2.bgvClaim, "an item that never loads: the others open without it")
+  check(r2.ItemFrame.alpha == 1 and not r2.bgvHit.shown and Seen(skinned) and not r2.bgvFX.shown, "and its slot is Blizzard's again")
   vault.scripts.OnHide(vault)
 end
 
@@ -543,7 +562,7 @@ do
   local s = Slot()
   local effect = { cancelled = false, CancelEffect = function(self) self.cancelled = true end }
   s.activeEffect, s.activeEffectInfo = effect, { effectID = 7 }
-  UI.Apply(s, { unlocked = true, source = {} })
+  UI.Apply(s, { unlocked = true, progress = 8, threshold = 8, source = {} })
   check(s.activeEffect == effect and s.activeEffectInfo and s.activeEffectInfo.effectID == 7 and not effect.cancelled,
     "Blizzard's effect fields on a slot stay Blizzard's")
 end

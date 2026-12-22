@@ -73,12 +73,12 @@ local function WatchItem(link, onReady)
         return
     end
 
-    item:ContinueOnLoad(function()
+    item:ContinueOnLoad(Utils.Protect("item data", function()
         local info = ItemInfoFromLink(link)
         if info.itemLevel or info.qualityName or info.upgradeTrack then
             onReady(info)
         end
-    end)
+    end))
 end
 
 local function BestRewardLink(activity)
@@ -138,18 +138,86 @@ local function ExampleRewardLink(activity)
     return Utils.Call(C_WeeklyRewards.GetExampleRewardItemHyperlinks, activity.id)
 end
 
-local MYTHIC_VAULT_ILVL = 334
-local MYTHIC_VAULT_STEP = 6
--- Myth 9/6: the ceiling only the raid's last two bosses award, when killed on Mythic.
-local MYTHIC_CEILING_ILVL = 344
--- The season those numbers are for (Midnight Season 2, C_MythicPlus.GetCurrentSeason). In another
--- season the rule stands down: the vault's own reward links and levels are trusted instead.
-local MYTHIC_RULE_SEASON = 18
+-- What each season needs that the game doesn't tell (C_MythicPlus.GetCurrentSeason's number):
+-- - mythic, step: the Mythic raid's vault reward, Myth 6/6, and its item level.
+-- - ceiling: Myth 9/6, which only the raid's last two bosses award, when killed on Mythic.
+-- - tiers: the vault's Mythic+ and World activity tiers (see SourceSteps).
+-- - sets: the season's class sets, as C_LootJournal numbers them (one per class).
+-- - patch: the game version the season runs in, for when the game hasn't said which yet.
+-- A season not listed has none of it: the vault's own reward links and levels are trusted, and
+-- the class set is the one the Best-in-Slot lists name, once they're that season's (Bis.lua).
+local SEASONS = {
+    -- Midnight Season 2: The Venomous Abyss.
+    [18] = {
+        patch = "12.1", mythic = 334, step = 6, ceiling = 344,
+        tiers = { mplus = 256, world = 249 }, sets = { first = 2055, last = 2067 },
+    },
+    -- Midnight Season 3: The Worldcore (from the 12.2.0 PTR, build 71569).
+    [19] = {
+        patch = "12.2", mythic = 380, step = 6, ceiling = 389,
+        tiers = { mplus = 276, world = 273 }, sets = { first = 2116, last = 2128 },
+    },
+}
 
-local function MythicRuleApplies()
+-- The season the game says is running. None before its Mythic+ data has come in after a login, and
+-- none between two seasons.
+local function SeasonID()
     local season = C_MythicPlus and Utils.Call(C_MythicPlus.GetCurrentSeason)
-    -- not known yet (early in a login): this season's rule
-    return not (Utils.IsUsableNumber(season) and season > 0) or season == MYTHIC_RULE_SEASON
+    if Utils.IsUsableNumber(season) and season > 0 then
+        return season
+    end
+end
+
+-- What this character's own vault has shown this season, kept in its saved variables: the
+-- activity tiers the upgrade steps are read from, and exact reward item levels per level.
+local function RewardData()
+    local season = SeasonID()
+    local saved = BetterGreatVaultDB
+    if not season or type(saved) ~= "table" then
+        return { tiers = {}, levels = {} }
+    end
+    local data = saved.rewardData
+    if type(data) ~= "table" or data.season ~= season then
+        data = { season = season }
+        saved.rewardData = data
+    end
+    data.tiers = type(data.tiers) == "table" and data.tiers or {}
+    data.levels = type(data.levels) == "table" and data.levels or {}
+    return data
+end
+
+-- The season's number and what's known of it (nil when it isn't listed). When the game names none,
+-- it's the last one this character saw: a patch comes days before its season, and until that starts
+-- the vault still holds the old season's rewards. A character that saw none goes by the game version.
+local function CurrentSeason()
+    local season = SeasonID()
+    if season then
+        RewardData() -- keeps the number
+        return season, SEASONS[season]
+    end
+    local seen = type(BetterGreatVaultDB) == "table" and BetterGreatVaultDB.rewardData or nil
+    if type(seen) == "table" and Utils.IsUsableNumber(seen.season) then
+        return seen.season, SEASONS[seen.season]
+    end
+    local version = type(GetBuildInfo) == "function" and GetBuildInfo() or nil
+    if type(version) == "string" then
+        for number, info in pairs(SEASONS) do
+            if version:sub(1, #info.patch + 1) == info.patch .. "." then
+                return number, info
+            end
+        end
+    end
+end
+
+-- The season's number (nil when not known), for the lists kept by season elsewhere (Bis.lua).
+function Rewards.CurrentSeason()
+    return (CurrentSeason())
+end
+
+-- The season's Mythic raid numbers, or nil: in a season not listed, the rule stands down.
+local function MythicRule()
+    local _, info = CurrentSeason()
+    return info
 end
 
 local function RaidMythicID()
@@ -169,11 +237,14 @@ local function KilledOnMythic(difficultyID)
     return Utils.IsUsableNumber(difficultyID) and difficultyID == RaidMythicID()
 end
 
-local function IsEndBossBand(info)
-    if Utils.IsUsableNumber(info.upgradeLevel) and info.upgradeLevel > MYTHIC_VAULT_STEP then
-        return true
+-- Whether a reward sits above the season's Myth 6/6: its item level, or without one its rank.
+-- The item level decides when known, so another season's reward (a Season 2 reward still in the
+-- vault when Season 3's numbers apply) is never taken for this season's ceiling.
+local function IsEndBossBand(info, rule)
+    if Utils.IsUsableNumber(info.itemLevel) then
+        return info.itemLevel > rule.mythic
     end
-    return Utils.IsUsableNumber(info.itemLevel) and info.itemLevel > MYTHIC_VAULT_ILVL
+    return Utils.IsUsableNumber(info.upgradeLevel) and info.upgradeLevel > rule.step
 end
 
 -- Last two bosses of the multi-boss raid. A one-boss lair does not unlock 9/6.
@@ -219,20 +290,21 @@ local function MythicEndBossKilled(encounters)
 end
 
 local function CapRaidReward(activity, info)
-    if type(activity) ~= "table" or type(info) ~= "table" or not MythicRuleApplies() or not IsEndBossBand(info) then
+    local rule = MythicRule()
+    if type(activity) ~= "table" or type(info) ~= "table" or not rule or not IsEndBossBand(info, rule) then
         return info
     end
     if not Utils.SameType(activity.type, Utils.ThresholdType("Raid")) then
         return info
     end
-    if activity.level ~= RaidMythicID() or MythicEndBossKilled(activity.bgvEncounters) then
+    if Utils.RaidDifficulty(activity.level) ~= RaidMythicID() or MythicEndBossKilled(activity.bgvEncounters) then
         return info
     end
 
-    info.itemLevel = MYTHIC_VAULT_ILVL
-    info.upgradeLevel = MYTHIC_VAULT_STEP
-    if not Utils.IsUsableNumber(info.upgradeMax) or info.upgradeMax < MYTHIC_VAULT_STEP then
-        info.upgradeMax = MYTHIC_VAULT_STEP
+    info.itemLevel = rule.mythic
+    info.upgradeLevel = rule.step
+    if not Utils.IsUsableNumber(info.upgradeMax) or info.upgradeMax < rule.step then
+        info.upgradeMax = rule.step
     end
     return info
 end
@@ -257,13 +329,46 @@ function Rewards.ResolveReward(activity, onReady)
     return nil
 end
 
--- Next breakpoint from season data. This is an upgrade, not the current slot reward.
-function Rewards.GetNextIncrease(activity)
-    if type(activity) ~= "table" then
+-- A raid slot's next increase. The season data the other rows use has none for raids, so it comes from
+-- where the vault's own tooltip takes it: the second example item, what the slot gives once enough
+-- bosses are killed on the next difficulty. None for a difficulty that tooltip names no next one for
+-- (Mythic, a lair's World) or while the item is loading (`onReady` is called when it has).
+local function RaidIncrease(activity, onReady)
+    local rank = Utils.RAID_RANK[activity.level]
+    local nextLevel
+    for difficultyID, order in pairs(Utils.RAID_RANK) do
+        if rank and order == rank + 1 then
+            nextLevel = difficultyID
+        end
+    end
+    if not nextLevel or not C_WeeklyRewards or not Utils.IsUsableNumber(activity.id) then
+        return nil
+    end
+    local _, link = Utils.Call(C_WeeklyRewards.GetExampleRewardItemHyperlinks, activity.id)
+    if not Utils.IsUsableString(link) then
+        return nil
+    end
+    -- the same Mythic rule as for the slot's own reward
+    local info = CapRaidReward({ type = activity.type, level = nextLevel, bgvEncounters = activity.bgvEncounters },
+        ItemInfoFromLink(link))
+    if info.itemLevel then
+        return { nextLevel = nextLevel, itemLevel = info.itemLevel }
+    end
+    WatchItem(link, onReady)
+end
+
+-- What raises a slot's reward next: { nextLevel (key level, raid difficulty or tier), itemLevel }, nil
+-- at the top. This is an upgrade, not the slot's current reward. `onReady`: see RaidIncrease.
+function Rewards.GetNextIncrease(activity, onReady)
+    if type(activity) ~= "table" or not Utils.IsUsableNumber(activity.level) then
         return nil
     end
 
-    if not Utils.IsUsableNumber(activity.activityTierID) or not Utils.IsUsableNumber(activity.level) then
+    if Utils.SameType(activity.type, Utils.ThresholdType("Raid")) then
+        return RaidIncrease(activity, onReady)
+    end
+
+    if not Utils.IsUsableNumber(activity.activityTierID) then
         return nil
     end
 
@@ -291,6 +396,11 @@ end
 
 local iconLists = {}
 local journalBatches = {}
+-- Read before the vault is opened on reward day (Rewards.ReadAhead): whole lists by their batch key, and
+-- the world items' spec answers. InvalidateIcons leaves them: the vault's slots change as its rewards
+-- are rolled, so every other list is read again then, but one read whole is the same all season.
+local ahead = { batches = {}, answers = {} }
+-- itemKey -> true once its spec answer is final, "late" when it never came.
 local specKnown = {}
 local specAnswers = {}
 -- When a world item's spec answer was first asked for (WorldEntries gives up on it in time).
@@ -667,12 +777,7 @@ local function InEncounterPool(encounterSet, encounterID)
     return Utils.IsUsableNumber(encounterID) and encounterID ~= 0 and encounterSet[encounterID] == true
 end
 
-local RAID_RANK = {
-    [17] = 1,
-    [14] = 2,
-    [15] = 3,
-    [16] = 4,
-}
+local RAID_RANK = Utils.RAID_RANK
 
 local function RaidScope(slot)
     local ids = {}
@@ -1357,11 +1462,11 @@ local function ScheduleStaleRetry(batchKey)
         return
     end
     staleRetries[batchKey] = spent + 1
-    C_Timer.After(STALE_RETRY_SECONDS, function()
+    C_Timer.After(STALE_RETRY_SECONDS, Utils.Protect("loot lists", function()
         if givenUp[batchKey] and type(BGV.RetryLootLists) == "function" then
             BGV.RetryLootLists(nil)
         end
-    end)
+    end))
 end
 
 -- `filter` (optional, database mode): { classID, specID, cache, prefix }. Without it, the vault's
@@ -1390,7 +1495,7 @@ local function CollectEntries(difficultyID, instanceIDs, encounterSet, names, bu
     for _, instanceID in ipairs(instanceIDs) do
         if Utils.IsUsableNumber(instanceID) then
             local batchKey = prefix .. JournalBatchKey(difficultyID, instanceID, encounterSet, classID, specID)
-            local batch = cache[batchKey]
+            local batch = cache[batchKey] or (not filter and ahead.batches[batchKey]) or nil
             local attempt = readAttempts[batchKey]
             if batch then
                 if loadTrace then
@@ -1571,7 +1676,8 @@ end
 -- but only loot from those specific bosses can actually reach it. Every other boss's loot in
 -- that slot stays at the normal cap.
 local function StampReward(entries, slot, ceilingEncounters)
-    local slotAtCeiling = ceilingEncounters ~= nil and MythicRuleApplies() and IsEndBossBand(slot)
+    local rule = MythicRule()
+    local slotAtCeiling = ceilingEncounters ~= nil and rule ~= nil and IsEndBossBand(slot, rule)
     local stamped = {}
     for index, source in ipairs(entries) do
         local entry = {}
@@ -1581,9 +1687,9 @@ local function StampReward(entries, slot, ceilingEncounters)
         local capped = slotAtCeiling and not AtCeiling(entry, ceilingEncounters)
         entry.upgradeTrack = slot.upgradeTrack
         if capped then
-            entry.itemLevel = MYTHIC_VAULT_ILVL
-            entry.upgradeLevel = MYTHIC_VAULT_STEP
-            entry.upgradeMax = Utils.IsUsableNumber(slot.upgradeMax) and math.max(slot.upgradeMax, MYTHIC_VAULT_STEP) or MYTHIC_VAULT_STEP
+            entry.itemLevel = rule.mythic
+            entry.upgradeLevel = rule.step
+            entry.upgradeMax = Utils.IsUsableNumber(slot.upgradeMax) and math.max(slot.upgradeMax, rule.step) or rule.step
         else
             entry.itemLevel = slot.itemLevel
             entry.upgradeLevel = slot.upgradeLevel
@@ -1605,7 +1711,8 @@ local function WorldEntries(specs, answerKey)
     local entries = {}
     local pending = false
     local rows = BGV.WorldLoot
-    if type(rows) ~= "table" then
+    local season = CurrentSeason()
+    if type(rows) ~= "table" or (season and BGV.WorldLootSeason and season ~= BGV.WorldLootSeason) then
         return entries, pending
     end
     local lookups = 0
@@ -1617,6 +1724,8 @@ local function WorldEntries(specs, answerKey)
             local allowed
             if specKnown[key] then
                 allowed = specAnswers[key]
+            elseif ahead.answers[key] ~= nil then
+                allowed = ahead.answers[key]
             elseif type(debugprofilestop) == "function" and lookups >= 40 then
                 -- enough asked this pass: the rest on the next one (the answers known still list)
                 pending = true
@@ -1629,7 +1738,7 @@ local function WorldEntries(specs, answerKey)
                     local now = type(GetTime) == "function" and GetTime() or nil
                     specAskedAt[key] = specAskedAt[key] or now
                     if now and now - specAskedAt[key] >= ITEM_WAIT_SECONDS then
-                        specKnown[key], specAnswers[key] = true, false
+                        specKnown[key], specAnswers[key] = "late", false
                     else
                         pending = true
                     end
@@ -1668,13 +1777,13 @@ end
 ----------------------------------------------------------------------------------------------------
 -- Tier set (class set) pieces
 --
--- In Midnight Season 2 every Great Vault slot, raid, Mythic+ and world alike, can roll a piece of
--- the season's class set, at that slot's item level, whichever bosses were killed. The game lists
+-- In Midnight every Great Vault slot, raid, Mythic+ and world alike, can roll a piece of the
+-- season's class set, at that slot's item level, whichever bosses were killed. The game lists
 -- each class's sets in the Adventure Guide's Item Sets tab (C_LootJournal), PvP sets among them at a
--- higher item level; the season's is the set of all five set slots whose pieces the class's
--- Best-in-Slot lists (this season's guides) name, and no set shows if they name none. In raids the
--- pieces drop as tokens (not gear, so the boss lists leave them out) and the last boss drops an
--- omni-token.
+-- higher item level; the season's is the one SEASONS names for it. In a season not listed there,
+-- it's the set of all five set slots whose pieces the class's Best-in-Slot lists (this season's
+-- guides) name, and no set shows if they name none. In raids the pieces drop as tokens (not gear,
+-- so the boss lists leave them out) and the last boss drops an omni-token.
 ----------------------------------------------------------------------------------------------------
 
 local TIER_SLOTS = {
@@ -1687,10 +1796,19 @@ local TIER_SLOTS = {
 }
 
 -- classID -> the season set's pieces (itemIDs) and its name; classID -> the pieces' entries once
--- all have loaded.
+-- all have loaded. All for `tierSeason`: a new season (a weekly reset while logged in) drops them.
 local tierSetItems = {}
 local tierSetNames = {}
 local tierEntries = {}
+local tierSeason
+
+local function CheckTierSeason()
+    local season = CurrentSeason()
+    if season ~= tierSeason then
+        tierSeason = season
+        tierSetItems, tierSetNames, tierEntries = {}, {}, {}
+    end
+end
 
 -- Whether the Best-in-Slot list of one of `specs` names `itemID`, at any rank.
 local function InClassBis(itemID, specs)
@@ -1707,13 +1825,16 @@ end
 -- Item Sets tab waits for LOOT_JOURNAL_ITEM_UPDATE): read so early, they'd seem to hold no set, so
 -- they're read again for a few seconds before no set is kept.
 local function SeasonSetItems(classID)
+    CheckTierSeason()
     local known = tierSetItems[classID]
     if known then
         return known, false
     end
+    local _, season = CurrentSeason()
+    local range = season and season.sets
     local journal = C_LootJournal
     if not (journal and type(journal.GetItemSets) == "function" and type(journal.GetItemSetItems) == "function")
-        or not (BGV.Bis and type(BGV.Bis.Tier) == "function") then
+        or not (range or (BGV.Bis and type(BGV.Bis.Tier) == "function")) then
         return {}
     end
     local sets = Utils.Call(journal.GetItemSets, classID)
@@ -1721,12 +1842,14 @@ local function SeasonSetItems(classID)
     if type(sets) ~= "table" or #sets == 0 or #specs == 0 then
         return {}
     end
-    -- The set with the most pieces named, then the highest item level, then the newest.
+    -- The set with the most pieces named, then the highest item level, then the newest. A season
+    -- in SEASONS names its set: that one counts as named, every other as not.
     local best, bestNamed, bestLevel, bestSetID, bestName
     local unloaded = false
     for _, set in ipairs(sets) do
         local level = Utils.IsUsableNumber(set.itemLevel) and set.itemLevel or 0
         local setID = Utils.IsUsableNumber(set.setID) and set.setID or 0
+        local inSeason = range and setID >= range.first and setID <= range.last
         local pieces, slots, named = {}, {}, 0
         local items = Utils.Call(journal.GetItemSetItems, setID)
         if type(items) ~= "table" or #items == 0 then
@@ -1740,7 +1863,7 @@ local function SeasonSetItems(classID)
                 if slot and not slots[slot] then
                     slots[slot] = true
                     pieces[#pieces + 1] = itemID
-                    if InClassBis(itemID, specs) then
+                    if inSeason or (not range and InClassBis(itemID, specs)) then
                         named = named + 1
                     end
                 end
@@ -1765,6 +1888,7 @@ end
 -- The season set's pieces for each of `classIDs` (unstamped, like a journal batch), and whether
 -- some are still loading. The entries stay the same tables once complete.
 local function TierEntries(classIDs)
+    CheckTierSeason()
     local all, pending = {}, false
     for _, classID in ipairs(classIDs) do
         local entries = tierEntries[classID]
@@ -1890,6 +2014,14 @@ function Rewards.SetBonuses(classID, specID)
     return result
 end
 
+-- The journal difficulty a dungeon slot's loot is read at.
+local function DungeonDifficulty(activityTierID)
+    if Utils.IsHeroicDungeonTier(activityTierID) then
+        return DifficultyUtil and DifficultyUtil.ID and DifficultyUtil.ID.DungeonHeroic or 2
+    end
+    return KEYSTONE_DIFFICULTY
+end
+
 -- `budget` (optional) bounds the journal reading, as in CollectEntries; without one, each call
 -- gets the usual budget of its own.
 local function SourceSlotItems(slot, budget)
@@ -1911,10 +2043,7 @@ local function SourceSlotItems(slot, budget)
     end
 
     if Utils.SameType(slot.type, Utils.ThresholdType("Activities")) then
-        local difficultyID = KEYSTONE_DIFFICULTY
-        if Utils.IsHeroicDungeonTier(slot.activityTierID) then
-            difficultyID = DifficultyUtil and DifficultyUtil.ID and DifficultyUtil.ID.DungeonHeroic or 2
-        end
+        local difficultyID = DungeonDifficulty(slot.activityTierID)
         local instanceIDs, challengeNames, seasonMaps, unresolved = MythicPlusMapInfo()
         if #instanceIDs == 0 then
             -- No challenge maps yet: map info is on its way (CHALLENGE_MODE_MAPS_UPDATE resets the
@@ -2050,31 +2179,6 @@ local function RaidDifficulties()
     }
 end
 
-local function SeasonID()
-    local season = C_MythicPlus and Utils.Call(C_MythicPlus.GetCurrentSeason)
-    if Utils.IsUsableNumber(season) and season > 0 then
-        return season
-    end
-end
-
--- What this character's own vault has shown this season, kept in its saved variables: the
--- activity tiers the upgrade steps are read from, and exact reward item levels per level.
-local function RewardData()
-    local season = SeasonID()
-    local saved = BetterGreatVaultDB
-    if not season or type(saved) ~= "table" then
-        return { tiers = {}, levels = {} }
-    end
-    local data = saved.rewardData
-    if type(data) ~= "table" or data.season ~= season then
-        data = { season = season }
-        saved.rewardData = data
-    end
-    data.tiers = type(data.tiers) == "table" and data.tiers or {}
-    data.levels = type(data.levels) == "table" and data.levels or {}
-    return data
-end
-
 local function Remember(data, kind, level, itemLevel)
     local levels = data.levels[kind]
     if type(levels) ~= "table" then
@@ -2107,8 +2211,8 @@ local function LearnFromVault()
     for _, slot in ipairs(type(snapshot) == "table" and snapshot or {}) do
         if slot.unlocked and Utils.IsUsableNumber(slot.level) and Utils.IsUsableNumber(slot.itemLevel) then
             if Utils.SameType(slot.type, Utils.ThresholdType("Raid")) then
-                -- Mythic follows the season's rule (MYTHIC_VAULT_ILVL, the ceiling for end bosses).
-                if slot.level ~= RaidMythicID() or not MythicRuleApplies() then
+                -- Mythic follows the season's rule (Myth 6/6, the ceiling for end bosses).
+                if slot.level ~= RaidMythicID() or not MythicRule() then
                     Remember(data, "raid", slot.level, slot.itemLevel)
                 end
             elseif Utils.SameType(slot.type, Utils.ThresholdType("Activities")) then
@@ -2202,21 +2306,18 @@ local function BaseItemLevel(steps, learned, tierID)
     end
 end
 
--- This season's activity tiers (Midnight season 2, as the game's GetActivities reports them):
--- the vault's upgrade steps are read from them even before this character has completed a slot
--- of that kind, so the database doesn't depend on progress. A new season has other tiers; the
--- game then has no data for these, and the levels come from this character's own vault (or stay
--- unknown) until they're updated here.
-local SEASON_TIERS = { mplus = 256, world = 249 }
-
--- The upgrade steps for a source, from the tier this character's vault reported, else the season's.
+-- The upgrade steps for a source, from the tier this character's vault reported, else the season's
+-- (SEASONS' tiers, as the game's GetActivities reports them): those are read even before this
+-- character has completed a slot of that kind, so the database doesn't depend on progress. In a
+-- season not listed, the levels come from this character's own vault, or stay unknown.
 local function SourceSteps(kind, data)
     local learnedTier = data.tiers[kind]
     local steps = ActivitySteps(learnedTier)
     if #steps > 0 then
         return steps, learnedTier
     end
-    local seasonTier = SEASON_TIERS[kind]
+    local _, season = CurrentSeason()
+    local seasonTier = season and season.tiers[kind]
     if seasonTier and seasonTier ~= learnedTier then
         steps = ActivitySteps(seasonTier)
         if #steps > 0 then
@@ -2248,8 +2349,9 @@ local function BuildDatabaseLevels(source)
     if source == "raid" then
         for _, difficultyID in ipairs(RaidDifficulties()) do
             local label = Utils.DifficultyName(difficultyID) or tostring(difficultyID)
-            if difficultyID == RaidMythicID() and MythicRuleApplies() then
-                Add(difficultyID, label, MYTHIC_VAULT_ILVL, MYTHIC_CEILING_ILVL)
+            local rule = MythicRule()
+            if difficultyID == RaidMythicID() and rule then
+                Add(difficultyID, label, rule.mythic, rule.ceiling)
             else
                 Add(difficultyID, label, learned[difficultyID])
             end
@@ -2423,6 +2525,13 @@ local function ClaimRaidEntries(rewardItemID, difficultyID, budget)
     return kept, pending
 end
 
+-- The difficulty a raid reward's list is read at, the slot's own (Blizzard's activity level): loot that
+-- only drops on Mythic isn't in a Heroic slot's pool.
+local function ClaimDifficulty(level)
+    local difficultyID = Utils.RaidDifficulty(level)
+    return RAID_RANK[difficultyID] and difficultyID or RaidMythicID()
+end
+
 -- What a reward's reel spins through at the vault (UI.lua's claim week): items its slot could have
 -- awarded, never one it couldn't. The class set pieces (any slot can award them), then the slot's
 -- own loot: a Mythic+ or world slot's whole pool, the same every week; a raid slot's as far as it
@@ -2437,9 +2546,7 @@ function Rewards.ClaimIcons(info, rewardItemID, budget)
     local entries, pending = TierEntries({ Utils.PlayerClassID() })
     local own, ownPending = {}, false
     if Utils.SameType(info.type, Utils.ThresholdType("Raid")) then
-        -- the slot's own difficulty (Blizzard's activity level): loot that only drops on Mythic
-        -- isn't in a Heroic slot's pool
-        own, ownPending = ClaimRaidEntries(rewardItemID, RAID_RANK[info.level] and info.level or RaidMythicID(), budget)
+        own, ownPending = ClaimRaidEntries(rewardItemID, ClaimDifficulty(info.level), budget)
     elseif Utils.SameType(info.type, Utils.ThresholdType("Activities")) or Utils.SameType(info.type, Utils.ThresholdType("World")) then
         own, ownPending = WithScan(SourceSlotItems, { type = info.type, index = info.index, unlocked = true, activityTierID = info.activityTierID }, budget)
     end
@@ -2462,6 +2569,75 @@ function Rewards.ClaimIcons(info, rewardItemID, budget)
         Add(entry)
     end
     return icons, pending == true or ownPending == true
+end
+
+-- Reads what a reveal will ask for (Rewards.ClaimIcons) before there is one. `slots` ({ type, level,
+-- activityTierID }) are those that will hold a reward. One dungeon or raid a call, or the world items'
+-- specs: each a moment's work. Returns whether there's more to read.
+function Rewards.ReadAhead(slots)
+    local classID, specID = Utils.PlayerClassID(), Utils.LootSpecID()
+    local season = CurrentSeason()
+    if ahead.season ~= season then
+        ahead = { season = season, batches = {}, answers = {} }
+    end
+    local budget = NewBudget(0)
+    local _, pending = TierEntries({ classID })
+    local asked, world = {}, false
+
+    local function Read(difficultyID, instanceIDs, encounterSet, names)
+        for _, instanceID in ipairs(instanceIDs) do
+            local key = JournalBatchKey(difficultyID, instanceID, encounterSet, classID, specID)
+            if not asked[key] and not ahead.batches[key] then
+                asked[key] = true
+                local _, loading = CollectEntries(difficultyID, { instanceID }, encounterSet, names, budget)
+                local batch = journalBatches[key]
+                if batch and #batch > 0 and not givenUp[key] then
+                    ahead.batches[key] = batch
+                end
+                pending = pending or loading
+            end
+        end
+    end
+
+    WithScan(function()
+        for _, slot in ipairs(slots) do
+            if Utils.SameType(slot.type, Utils.ThresholdType("Raid")) then
+                local scope = SeasonRaidScope()
+                pending = pending or #scope.instanceIDs == 0
+                Read(ClaimDifficulty(slot.level), scope.instanceIDs, scope.encounterSet, scope.names)
+            elseif Utils.SameType(slot.type, Utils.ThresholdType("Activities")) then
+                local instanceIDs, _, seasonMaps = MythicPlusMapInfo()
+                pending = pending or (#instanceIDs == 0 and seasonMaps == 0)
+                Read(DungeonDifficulty(slot.activityTierID), instanceIDs)
+            elseif Utils.SameType(slot.type, Utils.ThresholdType("World")) then
+                world = true
+            end
+        end
+    end)
+
+    local answerKey = tostring(specID)
+    if world and ahead.world ~= answerKey then
+        if budget.reads > 0 then
+            return true
+        end
+        local _, loading = WorldEntries(specID and { specID } or nil, answerKey)
+        if loading then
+            return true
+        end
+        ahead.world = answerKey
+        for _, itemID in ipairs(type(BGV.WorldLoot) == "table" and BGV.WorldLoot or {}) do
+            local key = answerKey .. ":" .. tostring(itemID)
+            if specKnown[key] == true then
+                ahead.answers[key] = specAnswers[key]
+            end
+        end
+    end
+    return pending == true
+end
+
+-- The rewards were chosen: nothing more to read ahead for.
+function Rewards.DropAhead()
+    ahead = { batches = {}, answers = {} }
 end
 
 -- Copies with the vault's item level for the chosen level (the ceiling for raid Mythic's last two

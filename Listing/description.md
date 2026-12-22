@@ -15,10 +15,15 @@ specialization, so you know what to run next.
   vault's rule for a raid's last two bosses. When the game can't confirm a level, the addon says so.
 - **Loot reels.** Point at an unlocked slot and it opens onto a reel of the loot it can award,
   colored by Best-in-Slot tier.
-- **An opening for every specialization.** 40 animations, one for each specialization, plus three
+- **An opening for every specialization.** 40 animations, one for each specialization, plus six
   extras.
-- **Your rewards, revealed.** At the vault, every slot holding a reward opens and lands on it,
-  with its name and item level. Choosing works exactly as in Blizzard's vault.
+- **Your rewards, revealed.** At the vault, every slot holding a reward opens and lands on it, with
+  its name and item level. An S-tier item lands with a flash, rays and sparks. Choosing works
+  exactly as in Blizzard's vault.
+- **See your progress happen.** Open the vault after a run and what's new plays once: each count goes
+  up from where you last saw it, and the slot you earned unlocks in front of you.
+- **All your characters in one list.** Every character's nine slots, item levels and waiting
+  rewards, without logging in to each.
 - **Loot table and loot database.** Every reward at its exact item level, with search, slot and
   stat filters, set bonuses and item comparison.
 - **Settings that show where they apply.** Rest the pointer on an option and a small sketch of the
@@ -31,6 +36,9 @@ specialization, so you know what to run next.
 
 - **Progress and reward on every slot:** `3 / 4 Raid Bosses`, then the reward's upgrade track and
   exact item level once it unlocks.
+- **What changed since your last visit:** counts go up as their slots' frames light up, a slot you've
+  just earned unlocks, and once all nine are open, two lights run down the vault's frame. Each change
+  plays once.
 - **Detailed slot tooltips:** what counts toward the slot (bosses killed, Mythic+ runs, world
   activity tiers), what the next slot needs, and the next step up in reward.
 - **Best-in-Slot tiers:** items rated S, A, B, C or D for your loot specialization, from Wowhead's
@@ -47,7 +55,7 @@ specialization, so you know what to run next.
 Every slot opens in your specialization's own style. You can also pick any style, or a random one
 each time; pointing at a style in the menu plays it right beside the menu.
 
-![An opening for every specialization: all 43 styles by class and specialization](IMAGE_OPENINGS)
+![An opening for every specialization: all 46 styles by class and specialization](IMAGE_OPENINGS)
 
 - **Death Knight:** Bonestorm (Blood), Runic Frost (Frost), Plague (Unholy)
 - **Demon Hunter:** Fel Fire (Havoc), Sigil Flames (Vengeance), Void Maw (Devourer)
@@ -62,7 +70,7 @@ each time; pointing at a style in the menu plays it right beside the menu.
 - **Shaman:** Lightning Strike (Elemental), Stormstrike (Enhancement), Tidal Wave (Restoration)
 - **Warlock:** Corruption (Affliction), Demonic Gateway (Demonology), Chaos Bolt (Destruction)
 - **Warrior:** Mortal Strike (Arms), Rampage (Fury), Shield Slam (Protection)
-- **Extras:** Vault Door, Classic, Old Cartoon
+- **Extras:** Vault Door, Classic, Old Cartoon, Titan Lock, Mosaic, Steel Iris
 
 ## Loot table and loot database
 
@@ -80,10 +88,19 @@ Mythic+ dungeon by keystone level, and world gear (delves, prey and world bosses
 
 ![The loot database](IMAGE_DATABASE)
 
+## Your characters
+
+The loot table's **Characters** tab lists your characters, one row each: all nine slots of this
+week's vault with their item levels or progress, the rewards waiting to be collected (after the
+weekly reset that includes characters you haven't logged in to yet), and when you last played it. A
+character joins the list the first time you log in to it with the addon.
+
 ## Minimap button and more
 
-- **An animated vault door on the minimap.** Hover it for this week's vault at a glance: each
-  slot's item level or progress and the time to the weekly reset. Also in the addon compartment.
+- **An animated vault door on the minimap.** Hover it for this week's vault at a glance: each slot's
+  item level or progress, the time to the weekly reset, how many of your other characters have
+  rewards waiting, and the **next step**: the fewest runs that unlock a slot or raise a reward, with
+  the exact item level it would give. Also in the addon compartment.
 - **A data bar feed** for ElvUI, Titan Panel, ChocolateBar and other data bars, when another addon
   has loaded LibDataBroker.
 - **A reminder in chat** when rewards are waiting, and `/bgv status` for this week's vault in chat.
@@ -106,6 +123,7 @@ nothing; a click does, and the sketch follows it.
 - `/bgv`: the version and the list of commands
 - `/bgv status`: this week's Great Vault in chat
 - `/bgv db`: open or close the loot database
+- `/bgv alts`: open or close the list of your characters
 - `/bgv perf`: what the addon costs (CPU, memory, load time)
 - `/bgv news`: what's new in the addon
 
@@ -119,8 +137,9 @@ game doesn't have, is picked in the settings.
 
 ## Compatibility
 
-Retail World of Warcraft 12.1 (Midnight). Works with addons that gather minimap buttons into a bar
-or menu, such as EllesmereUI.
+Retail World of Warcraft 12.1 and 12.2 (Midnight). Made to fit addons that restyle the Great Vault,
+such as ElvUI, EllesmereUI, GW2 UI and NDui, and works with addons that gather minimap buttons into
+a bar or menu.
 
 ---
 
